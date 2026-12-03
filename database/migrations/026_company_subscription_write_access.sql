@@ -32,8 +32,14 @@ DECLARE
     target_row jsonb;
     target_company uuid;
 BEGIN
-    IF current_user = 'mil_app'
-       AND public.app_current_role() IS DISTINCT FROM 'platform_admin' THEN
+    -- The platform role cannot execute the signed tenant context functions.
+    -- Return first, since SQL can reorder terms in a boolean expression.
+    IF current_user <> 'mil_app' THEN
+        IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+        RETURN NEW;
+    END IF;
+
+    IF public.app_current_role() IS DISTINCT FROM 'platform_admin' THEN
         IF TG_OP <> 'INSERT' THEN old_row := to_jsonb(OLD); END IF;
         IF TG_OP <> 'DELETE' THEN new_row := to_jsonb(NEW); END IF;
 

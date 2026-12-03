@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { sendMilaMessage } from "../../services/publicMilaApi.js";
 
 process.env.DATABASE_URL = "postgres://test:test@localhost:5432/test";
 process.env.ADMIN_DATABASE_URL = "postgres://admin-test:admin-test@localhost:5432/test";
@@ -7,7 +9,8 @@ process.env.JWT_SECRET = "test-jwt-secret";
 process.env.RLS_CONTEXT_SECRET = "test-rls-context-secret-0123456789abcdef";
 process.env.GEMINI_API_KEY = "test-gemini-key-not-used";
 
-const { createMilaService } = await import("../src/services/mila.service.js");
+const { createMilaService, milaService } = await import("../src/services/mila.service.js");
+const { createApp } = await import("../src/app.js");
 
 async function captureFailureMetadata(error: unknown): Promise<Record<string, unknown>> {
   const originalError = console.error;
@@ -106,4 +109,106 @@ test("Mila service distinguishes a network failure", async () => {
   assert.equal(metadata.failureType, "network_failure");
   assert.equal(metadata.providerHttpStatus, undefined);
   assert.equal(typeof metadata.durationMs, "number");
+});
+
+test("Mila public POST accepts conversation turns without login and enforces validation and rate limits", async (t) => {
+  const generator = t.mock.fn(async (message: string) => {
+    if (message === "simular indisponibilidade") return "";
+    return `Resposta: ${message}`;
+  });
+  t.mock.method(milaService, "chat", createMilaService(generator).chat);
+  const server = createApp().listen(0, "127.0.0.1");
+  t.after(() => new Promise<void>((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  }));
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const post = (body: unknown) => fetch(`http://127.0.0.1:${address.port}/api/public/mila/chat`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "omit",
+    body: JSON.stringify(body),
+  });
+
+  const shortcuts = ["Conhecer os planos", "Contratar serviços contábeis", "Já sou cliente"];
+  const history = [{ role: "assistant" as const, content: "Como posso ajudar?" }];
+  for (const message of shortcuts) {
+    const res = await post({ message, history });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { response: `Resposta: ${message}` });
+  }
+  assert.deepEqual(generator.mock.calls[0].arguments, [shortcuts[0], history]);
+
+  for (const body of [
+    { message: " " },
+    { message: "x".repeat(1201) },
+    { message: "Oi", history: Array(11).fill(history[0]) },
+    { message: "Oi", history: [{ role: "assistant", content: "x".repeat(1201) }] },
+  ]) {
+    const res = await post(body);
+    assert.equal(res.status, 400);
+    await res.json();
+  }
+  assert.equal(generator.mock.callCount(), 3);
+
+  t.mock.method(console, "error", () => {});
+  const unavailable = await post({ message: "simular indisponibilidade" });
+  assert.equal(unavailable.status, 503);
+  assert.match((await unavailable.json()).error, /Mila está indisponível/);
+
+  // Eight requests already used this IP's window.
+  for (let request = 8; request < 20; request++) {
+    const res = await post({ message: "Oi" });
+    assert.equal(res.status, 200);
+    await res.json();
+  }
+  const rateLimited = await post({ message: "Oi" });
+  assert.equal(rateLimited.status, 429);
+  assert.match((await rateLimited.json()).error, /Muitas mensagens/);
+  assert.equal(generator.mock.callCount(), 16);
+});
+
+test("Mila client sends a public POST with bounded history and reads the answer", async (t) => {
+  const request = t.mock.method(globalThis, "fetch", async (_url: string, _options: RequestInit) => Response.json({
+    response: "  Posso ajudar.  ",
+  }));
+  const history = [
+    { role: "user" as const, content: "turno antigo" },
+    ...Array.from({ length: 9 }, (_, index) => ({ role: "user" as const, content: `turno ${index}` })),
+    { role: "assistant" as const, content: "x".repeat(1199) + "🙂" },
+  ];
+  assert.deepEqual(await sendMilaMessage({ message: " Oi ", history }), { response: "Posso ajudar." });
+  const [url, options] = request.mock.calls[0].arguments;
+  assert.equal(url, "/api/public/mila/chat");
+  assert.ok(options);
+  assert.equal(options.method, "POST");
+  assert.equal(options.credentials, "omit");
+  const payload = JSON.parse(String(options.body));
+  assert.equal(payload.message, "Oi");
+  assert.equal(payload.history.length, 10);
+  assert.equal(payload.history[0].content, "turno 0");
+  assert.equal(payload.history[9].content, "x".repeat(1199));
+
+  await assert.rejects(sendMilaMessage({ message: "x".repeat(1201), history: [] }), /1200 caracteres/);
+  assert.equal(request.mock.callCount(), 1);
+});
+
+test("Mila client shows friendly errors for bad responses, outages and network failures", async (t) => {
+  const input = { message: "Oi", history: [] };
+  const request = t.mock.method(globalThis, "fetch");
+  const cases = [
+    [Response.json({ error: "Rota não encontrada: POST /api/public/mila/chat" }, { status: 404 }), /Mila está indisponível/],
+    [Response.json({ error: "private provider details" }, { status: 503 }), /Mila está indisponível/],
+    [Response.json({ error: "private validation details" }, { status: 400 }), /Revise o texto/],
+    [new Response("quota exhausted", { status: 429 }), /Muitas mensagens/],
+    [new Response("<html>not JSON</html>"), /não conseguiu responder/],
+    [Response.json({ response: " " }), /não conseguiu responder/],
+  ] as const;
+  for (const [response, error] of cases) {
+    request.mock.mockImplementationOnce(async () => response);
+    await assert.rejects(sendMilaMessage(input), error);
+  }
+  request.mock.mockImplementationOnce(async () => { throw new Error("private network details"); });
+  await assert.rejects(sendMilaMessage(input), /Não foi possível conectar/);
 });

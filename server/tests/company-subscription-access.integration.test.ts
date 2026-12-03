@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import test from "node:test";
 import pg from "pg";
+import jwt from "jsonwebtoken";
 
 const fixtureUrl = process.env.COMMERCIAL_ACCESS_TEST_DATABASE_URL;
 
@@ -50,6 +51,15 @@ test("assinatura restringe somente alterações operacionais da empresa", {
   const session = await request("/api/auth/register", 201, "POST", {
     firm: { name: "Escritório fixture", cnpj: "00000000000400", email },
     admin: { fullName: "Proprietário fixture", email, password },
+  });
+  await t.test("um token emitido pelo backend anterior permanece válido para sessão versão zero", async () => {
+    const secret = process.env.JWT_SECRET;
+    assert.ok(secret);
+    token = jwt.sign({
+      sub: session.user.id, firmId: session.user.firmId, role: session.user.role,
+    }, secret, { expiresIn: "1h" });
+    const { user } = await request("/api/auth/me", 200);
+    assert.equal(user.id, session.user.id);
   });
   token = session.token;
   const { company } = await request("/api/companies", 201, "POST", {

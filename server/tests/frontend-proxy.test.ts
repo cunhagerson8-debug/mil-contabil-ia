@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { createInterface } from "node:readline";
+import test from "node:test";
+
+test("proxy preserva autenticação, webhook, status da API e healthcheck", { timeout: 15000 }, async (t) => {
+  const api = createServer(async (req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    if (req.url === "/health") {
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+    if (req.url === "/api/company-billing/webhooks/mercadopago?data.id=123&type=payment") {
+      let data = "";
+      for await (const chunk of req) data += String(chunk);
+      res.end(JSON.stringify({
+        method: req.method,
+        signature: req.headers["x-signature"],
+        requestId: req.headers["x-request-id"],
+        payload: data,
+      }));
+      return;
+    }
+    res.statusCode = req.url === "/api/auth/me" ? 401 : 404;
+    res.end(JSON.stringify({ authorization: req.headers.authorization }));
+  }).listen(0, "127.0.0.1");
+  await once(api, "listening");
+  t.after(() => { api.closeAllConnections(); api.close(); });
+  const address = api.address();
+  assert.ok(address && typeof address !== "string");
+
+  const front = spawn(process.execPath, ["scripts/serve-frontend.mjs"], {
+    env: { ...process.env, PORT: "0", API_PROXY_TARGET: "http://127.0.0.1:" + address.port },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  t.after(() => { front.kill(); });
+  const lines = createInterface({ input: front.stdout });
+  t.after(() => lines.close());
+  const line = await Promise.race([
+    once(lines, "line").then(([value]) => String(value)),
+    once(front, "exit").then(([code]) => { throw new Error("Frontend encerrou com código " + code); }),
+  ]);
+  const port = Number(line.match(/\d+$/)?.[0]);
+  assert.ok(port);
+  const origin = "http://127.0.0.1:" + port;
+
+  const health = await fetch(origin + "/health");
+  assert.deepEqual(await health.json(), { ok: true });
+  const auth = await fetch(origin + "/api/auth/me", {
+    headers: { Authorization: "Bearer fixture" },
+  });
+  assert.equal(auth.status, 401);
+  assert.deepEqual(await auth.json(), { authorization: "Bearer fixture" });
+
+  const payload = '{"id":"fixture"}';
+  const webhook = await fetch(origin + "/api/company-billing/webhooks/mercadopago?data.id=123&type=payment", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-signature": "fixture", "x-request-id": "req-fixture" },
+    body: payload,
+  });
+  assert.equal(webhook.status, 200);
+  assert.deepEqual(await webhook.json(), {
+    method: "POST", signature: "fixture", requestId: "req-fixture", payload,
+  });
+
+  const missing = await fetch(origin + "/api/ausente", { headers: { Accept: "text/html" } });
+  assert.equal(missing.status, 404);
+  assert.match(missing.headers.get("content-type") ?? "", /application\/json/);
+});
