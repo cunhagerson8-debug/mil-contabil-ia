@@ -22,7 +22,7 @@ import { subscriptionsRouter } from "./routes/subscriptions.routes.js";
 import { aiChatRouter } from "./routes/ai-chat.routes.js";
 import { adminFirmsRouter } from "./routes/admin-firms.routes.js";
 import { milaRouter } from "./routes/mila.routes.js";
-import { paymentsRouter, webhooksRouter } from "./routes/payments.routes.js";
+import { paymentsRouter, webhooksRouter, publicCertificatesRouter } from "./routes/payments.routes.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -53,6 +53,7 @@ export function createApp(): Application {
   app.use("/api/subscriptions", subscriptionsRouter);
   app.use("/api/payments", paymentsRouter);
   app.use("/api/webhooks", webhooksRouter);
+  app.use("/api/public/certificates", publicCertificatesRouter);
   app.use("/api/ai", aiChatRouter);
   app.use("/api/public/mila", milaRouter);
   const frontendDist = fileURLToPath(new URL("../../dist", import.meta.url));

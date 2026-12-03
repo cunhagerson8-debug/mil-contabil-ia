@@ -25,7 +25,9 @@ export interface PreferenceInput {
   externalReference: string;
   title: string;
   amount: number;
-  payer: { email: string; name?: string };
+  payer: { email: string; name?: string; document?: { type: "CPF" | "CNPJ"; number: string } };
+  /** Parâmetros extras anexados às URLs de retorno (ex.: order=<id>). */
+  backParams?: Record<string, string>;
 }
 
 export interface PreferenceResult {
@@ -45,9 +47,10 @@ export function assertMercadoPagoConfigured(): void {
   }
 }
 
-function withStatus(base: string, status: string): string {
+function withStatus(base: string, status: string, extra: Record<string, string> = {}): string {
   const url = new URL(base);
   url.searchParams.set("mp_status", status);
+  for (const [k, v] of Object.entries(extra)) url.searchParams.set(k, v);
   return url.toString();
 }
 
@@ -90,13 +93,17 @@ export const mercadoPagoClient = {
           currency_id: "BRL",
           unit_price: input.amount,
         }],
-        payer: { email: input.payer.email, ...(input.payer.name ? { name: input.payer.name } : {}) },
+        payer: {
+          email: input.payer.email,
+          ...(input.payer.name ? { name: input.payer.name } : {}),
+          ...(input.payer.document ? { identification: { type: input.payer.document.type, number: input.payer.document.number } } : {}),
+        },
         external_reference: input.externalReference,
         notification_url: env.mercadoPago.notificationUrl,
         back_urls: {
-          success: withStatus(back, "success"),
-          pending: withStatus(back, "pending"),
-          failure: withStatus(back, "failure"),
+          success: withStatus(back, "success", input.backParams),
+          pending: withStatus(back, "pending", input.backParams),
+          failure: withStatus(back, "failure", input.backParams),
         },
         auto_return: "approved",
         // Pix e cartão apenas: exclui boleto e lotérica.
