@@ -46,6 +46,7 @@ export const SECTION_ACCESS: Record<AppSection, UserRole[]> = {
   [AppSection.ABERTURA_EMPRESA]:    ["platform_admin","firm_owner","accountant",],
   [AppSection.MIL_AUDITOR]: ["platform_admin"],
   [AppSection.ESCRITORIOS]: ["platform_admin"],
+  [AppSection.CERTIFICADOS]: ["platform_admin"],
 };
 
 export function canAccessSection(role: UserRole, section: AppSection): boolean {
@@ -76,6 +77,7 @@ export const SECTION_LABELS: Record<AppSection, string> = {
   [AppSection.ABERTURA_EMPRESA]: "Abertura de Empresa",
   [AppSection.MIL_AUDITOR]:         "MIL Auditor",
   [AppSection.ESCRITORIOS]:         "Escritórios Contábeis",
+  [AppSection.CERTIFICADOS]:        "Certificados Digitais",
 };
 
 

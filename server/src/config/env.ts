@@ -36,4 +36,12 @@ export const env = {
   geminiApiKey: required("GEMINI_API_KEY"),
   // Opcional no boot: sem a chave, apenas o envio de e-mail falha (de forma tratada).
   resendApiKey: process.env.RESEND_API_KEY?.trim() || undefined,
+  // Mercado Pago: opcional no boot. Sem elas, as rotas de pagamento respondem 503
+  // e o webhook recusa notificações; o restante da API segue funcionando.
+  mercadoPago: {
+    accessToken: process.env.MERCADO_PAGO_ACCESS_TOKEN?.trim() || undefined,
+    webhookSecret: process.env.MERCADO_PAGO_WEBHOOK_SECRET?.trim() || undefined,
+    backUrl: process.env.MERCADO_PAGO_BACK_URL?.trim() || undefined,
+    notificationUrl: process.env.MERCADO_PAGO_NOTIFICATION_URL?.trim() || undefined,
+  },
 } as const;

@@ -40,6 +40,26 @@ async function main() {
   await client.connect();
 
   try {
+    // Pré-checagem (somente leitura): identifica o destino e os papéis existentes.
+    // Se EXPECTED_DB_HOST estiver definido, aborta quando o host não for exatamente esse.
+    const target = new URL(connectionString);
+    console.log(`Destino: host=${target.hostname} banco=${target.pathname.slice(1)}`);
+    const expectedHost = process.env.EXPECTED_DB_HOST;
+    if (expectedHost && target.hostname !== expectedHost) {
+      console.error(`Destino inesperado (esperado ${expectedHost}). Abortando sem alterar nada.`);
+      process.exit(2);
+    }
+    const roles = await client.query(
+      "SELECT rolname FROM pg_roles WHERE rolname IN ('mil_app','mil_platform_admin') ORDER BY 1"
+    );
+    console.log(`Papéis mil_* já existentes: ${roles.rows.map((r) => r.rolname).join(", ") || "nenhum"}`);
+    const su = await client.query("SELECT rolsuper FROM pg_roles WHERE rolname = current_user");
+    console.log(`Usuário atual é superuser: ${su.rows[0].rolsuper}`);
+    if (!su.rows[0].rolsuper) {
+      console.error("Usuário sem privilégio para CREATE EXTENSION/CREATE ROLE. Abortando.");
+      process.exit(2);
+    }
+
     // Tabela que controla quais migrations já foram executadas.
     await client.query(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -86,6 +106,13 @@ async function main() {
     }
 
     console.log("Todas as migrations pendentes foram aplicadas.");
+
+    const applied = await client.query("SELECT filename FROM schema_migrations ORDER BY filename");
+    console.log(`schema_migrations: ${applied.rowCount} registros (${applied.rows[0]?.filename} .. ${applied.rows.at(-1)?.filename})`);
+    const tables = await client.query(
+      "SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE'"
+    );
+    console.log(`Tabelas no schema public: ${tables.rows[0].n}`);
   } finally {
     await client.end();
   }

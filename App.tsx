@@ -39,6 +39,8 @@ import News            from "./modules/news/News";
 import AIChatSection   from "./modules/ai-chat/AIChatSection";
 import MilAuditor from "./modules/mil-auditor/MilAuditor";
 import Escritorios from "./modules/escritorios/Escritorios";
+import CertificadosAdmin from "./modules/certificados/CertificadosAdmin";
+import CertificadosPublico from "./modules/certificados/CertificadosPublico";
 
 // ── Dados reais via API ─────────────────────────────────────────────────────
 // Todos os módulos (Empresas, Clientes, Obrigações, Notas Fiscais, Alertas,
@@ -91,6 +93,7 @@ function useNavItems(): NavItem[] {
     { id: AppSection.NEWS,               label: SECTION_LABELS[AppSection.NEWS],               icon: Newspaper,       group: "legacy" },
     { id: AppSection.MIL_AUDITOR, label: SECTION_LABELS[AppSection.MIL_AUDITOR], icon: ShieldCheck, group: "admin" },
     { id: AppSection.ESCRITORIOS, label: SECTION_LABELS[AppSection.ESCRITORIOS], icon: Building2, group: "admin" },
+    { id: AppSection.CERTIFICADOS, label: SECTION_LABELS[AppSection.CERTIFICADOS], icon: ShieldCheck, group: "admin" },
   ];
 
   if (!user) return [];
@@ -894,6 +897,7 @@ function AuthenticatedShell() {
             {activeSection === AppSection.AI_CHAT            && <PermissionGuard section={AppSection.AI_CHAT}><AIChatSection /></PermissionGuard>}
             {activeSection === AppSection.MIL_AUDITOR        && <PermissionGuard section={AppSection.MIL_AUDITOR}><MilAuditor /></PermissionGuard>}
             {activeSection === AppSection.ESCRITORIOS         && <PermissionGuard section={AppSection.ESCRITORIOS}><Escritorios /></PermissionGuard>}
+            {activeSection === AppSection.CERTIFICADOS        && <PermissionGuard section={AppSection.CERTIFICADOS}><CertificadosAdmin /></PermissionGuard>}
           </div>
         </div>
       </main>
@@ -931,10 +935,15 @@ const INITIAL_INVITE_TOKEN: string | null = (() => {
   return token;
 })();
 
+// Página pública de venda de certificados: não exige login nem assinatura.
+const IS_PUBLIC_CERTIFICATES = /^\/certificados\/?$/.test(window.location.pathname);
+
 function AppGate() {
   const { logout } = useAuth();
   const [inviteToken, setInviteToken] = useState<string | null>(INITIAL_INVITE_TOKEN);
   const [notice, setNotice] = useState<string | null>(null);
+
+  if (IS_PUBLIC_CERTIFICATES) return <CertificadosPublico />;
 
   if (inviteToken !== null) {
     return (
