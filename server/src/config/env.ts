@@ -57,4 +57,8 @@ export const env = {
   disableBackgroundJobs: areBackgroundJobsDisabled(process.env.DISABLE_BACKGROUND_JOBS),
   // Opcional no boot: sem a chave, apenas o envio de e-mail falha (de forma tratada).
   resendApiKey: process.env.RESEND_API_KEY?.trim() || undefined,
+  mercadoPagoAccessToken: process.env.MERCADO_PAGO_ACCESS_TOKEN?.trim() || undefined,
+  mercadoPagoWebhookSecret: process.env.MERCADO_PAGO_WEBHOOK_SECRET?.trim() || undefined,
+  mercadoPagoBackUrl: process.env.MERCADO_PAGO_BACK_URL?.trim() || undefined,
+  mercadoPagoNotificationUrl: process.env.MERCADO_PAGO_NOTIFICATION_URL?.trim() || undefined,
 } as const;

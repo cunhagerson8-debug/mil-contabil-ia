@@ -318,6 +318,25 @@ export const employeeRepository = {
       [employeeId]
     );
 
+
     return (result.rowCount ?? 0) > 0;
+  },
+
+  async countBillableEmployees(
+    client: PoolClient,
+    companyId: string,
+    firmId: string,
+  ): Promise<number> {
+    const result = await client.query<{ total: string }>(
+      `SELECT COUNT(*)::text AS total
+       FROM hr_employees
+       WHERE company_id = $1
+         AND firm_id = $2
+         AND status IN ('active', 'vacation', 'leave')
+         AND deleted_at IS NULL`,
+      [companyId, firmId]
+    );
+
+    return Number(result.rows[0]?.total ?? 0);
   },
 };

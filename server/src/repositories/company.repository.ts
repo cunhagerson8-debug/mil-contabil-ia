@@ -78,6 +78,19 @@ export const companyRepository = {
     return result.rows[0] ?? null;
   },
 
+  async findByIdForFirm(
+    client: PoolClient,
+    id: string,
+    firmId: string,
+  ): Promise<CompanyRowWithContador | null> {
+    const sql = `${SELECT_WITH_CONTADOR}
+      WHERE c.id = $1
+        AND c.firm_id = $2
+        AND c.deleted_at IS NULL`;
+    const result = await client.query<CompanyRowWithContador>(sql, [id, firmId]);
+    return result.rows[0] ?? null;
+  },
+
   async findByCnpj(client: PoolClient, firmId: string, cnpj: string): Promise<CompanyRowWithContador | null> {
     const sql = `${SELECT_WITH_CONTADOR} WHERE c.firm_id = $1 AND c.cnpj = $2 AND c.deleted_at IS NULL`;
     const result = await client.query<CompanyRowWithContador>(sql, [firmId, cnpj]);

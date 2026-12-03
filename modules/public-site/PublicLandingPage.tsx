@@ -22,7 +22,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { sendMilaMessage as requestMilaResponse } from "../../services/publicMilaApi";
+import { MILA_MAX_MESSAGE_LENGTH, sendMilaMessage as requestMilaResponse } from "../../services/publicMilaApi";
 import { submitPublicCommercialLead } from "../../services/publicCommercialLeadApi";
 import MilaLeadCapture from "./MilaLeadCapture";
 
@@ -64,6 +64,7 @@ const MILA_OPTIONS = [
 
 const navigation = [
   { label: "Funcionalidades", href: "#funcionalidades" },
+  { label: "Planos", href: "#planos" },
   { label: "Vídeos", href: "#videos" },
   { label: "Parceiros", href: "#parceiros" },
   { label: "Novidades", href: "#novidades" },
@@ -290,8 +291,7 @@ export default function PublicLandingPage({
     setMilaMessages((current) => [...current, { role: "user", content: message }]);
 
     try {
-      const history = milaMessages.slice(-10).map(({ role, content }) => ({ role, content }));
-      const { response } = await requestMilaResponse({ message, history });
+      const { response } = await requestMilaResponse({ message, history: milaMessages });
       setMilaMessages((current) => [...current, { role: "assistant", content: response }]);
     } catch (error) {
       setMilaError(
@@ -468,137 +468,60 @@ export default function PublicLandingPage({
       </header>
 
       <main>
-        <section className="relative isolate">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_75%_35%,rgba(37,99,235,0.22),transparent_42%),linear-gradient(135deg,#071426_20%,#0b2340_100%)]"
-          />
-          <div className="mx-auto grid max-w-7xl items-center gap-14 px-4 pb-20 pt-16 sm:px-6 sm:pb-24 sm:pt-20 lg:grid-cols-[1.05fr_0.95fr] lg:px-8 lg:pb-28 lg:pt-24">
-            <div className="max-w-2xl">
-              <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-blue-300/20 bg-blue-400/10 px-4 py-2 text-xs font-bold uppercase tracking-[0.16em] text-blue-200">
-                <Sparkles size={14} className="text-amber-300" />
-                Tecnologia para a rotina contábil
-              </div>
-              <h1 className="text-4xl font-black leading-[1.08] tracking-tight text-white sm:text-5xl lg:text-6xl">
-                O futuro da contabilidade{" "}
-                <span className="bg-gradient-to-r from-blue-300 via-sky-200 to-amber-200 bg-clip-text text-transparent">
-                  começa aqui.
-                </span>
-              </h1>
-              <p className="mt-6 max-w-xl text-base leading-7 text-slate-300 sm:text-lg sm:leading-8">
-                Conheça a MIL Contábil IA: uma plataforma que reúne gestão
-                contábil e inteligência artificial para apoiar o dia a dia de
-                escritórios e empresas.
-              </p>
-              <div className="mt-9 flex flex-col gap-3 sm:flex-row">
-                <a
-                  href="#funcionalidades"
-                  className="inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-amber-300 px-6 py-3 text-sm font-extrabold text-[#101b2a] shadow-xl shadow-amber-500/10 transition hover:-translate-y-0.5 hover:bg-amber-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                >
-                  Conheça a plataforma <ArrowRight size={17} />
-                </a>
-                <a
-                  href="#contato"
-                  className="inline-flex min-h-12 items-center justify-center rounded-full border border-white/20 bg-white/5 px-6 py-3 text-sm font-bold text-white transition hover:border-blue-200/60 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-                >
-                  Solicitar demonstração
-                </a>
-              </div>
-              <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm text-slate-400">
-                <button
-                  type="button"
-                  onClick={onLogin}
-                  className="font-semibold text-blue-200 underline decoration-blue-200/40 underline-offset-4 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-                >
-                  Entrar no sistema
-                </button>
-                <button
-                  type="button"
-                  onClick={onRegister}
-                  className="font-semibold text-slate-300 underline decoration-white/25 underline-offset-4 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-                >
-                  Criar conta
-                </button>
-              </div>
-            </div>
 
-            <div className="relative mx-auto w-full max-w-xl">
-              <div
-                aria-hidden="true"
-                className="motion-safe:animate-pulse absolute left-1/2 top-1/2 h-72 w-72 -translate-x-1/2 -translate-y-1/2 rounded-full bg-blue-500/20 blur-3xl sm:h-96 sm:w-96"
-              />
-              <div className="relative rounded-[2rem] border border-white/10 bg-gradient-to-br from-white/10 to-white/[0.03] p-5 shadow-2xl shadow-black/30 backdrop-blur sm:p-8">
-                <div className="flex items-center justify-between border-b border-white/10 pb-5">
-                  <div>
-                    <p className="text-xs font-bold uppercase tracking-[0.2em] text-blue-200">
-                      MIL Contábil IA
-                    </p>
-                    <p className="mt-1 text-sm text-slate-400">Contabilidade e tecnologia</p>
-                  </div>
-                  <span className="rounded-full border border-emerald-300/20 bg-emerald-300/10 px-3 py-1 text-[11px] font-semibold text-emerald-200">
-                    Plataforma digital
-                  </span>
-                </div>
 
-                <div className="relative flex min-h-64 items-center justify-center py-8">
-                  <div
-                    aria-hidden="true"
-                    className="absolute h-56 w-56 rounded-full border border-blue-200/10 sm:h-64 sm:w-64"
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="absolute h-40 w-40 rounded-full border border-dashed border-amber-200/20 sm:h-48 sm:w-48"
-                  />
-                  <div className="relative flex h-36 w-36 flex-col items-center justify-center rounded-full border border-blue-200/30 bg-gradient-to-br from-blue-500/30 to-[#091a2e] shadow-[0_0_70px_rgba(59,130,246,0.2)] sm:h-40 sm:w-40">
-                    <Sparkles size={30} className="mb-2 text-amber-200" />
-                    <span className="text-xl font-black tracking-wide">MIL IA</span>
-                    <span className="mt-1 text-[10px] uppercase tracking-[0.16em] text-blue-100/70">
-                      Apoio inteligente
-                    </span>
-                  </div>
-                  <span className="absolute left-2 top-8 rounded-xl border border-white/10 bg-[#0b1d32]/90 px-3 py-2 text-xs font-semibold text-slate-200 shadow-lg sm:left-4">
-                    Gestão contábil
-                  </span>
-                  <span className="absolute bottom-7 right-1 rounded-xl border border-white/10 bg-[#0b1d32]/90 px-3 py-2 text-xs font-semibold text-slate-200 shadow-lg sm:right-3">
-                    Inteligência artificial
-                  </span>
-                  <span className="absolute right-0 top-7 flex h-9 w-9 items-center justify-center rounded-full border border-amber-200/20 bg-amber-200/10 text-amber-200 sm:right-4">
-                    <CheckCircle2 size={17} />
-                  </span>
-                </div>
-                <p className="text-center text-xs leading-5 text-slate-400">
-                  A MIL IA oferece apoio informacional. Revise as respostas
-                  antes de tomar decisões contábeis.
-                </p>
-              </div>
-            </div>
-          </div>
-          <a
-            href="#funcionalidades"
-            aria-label="Ir para funcionalidades"
-            className="mx-auto mb-8 hidden h-10 w-10 items-center justify-center rounded-full border border-white/15 text-slate-400 transition hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 lg:flex"
-          >
-            <ArrowDown size={17} />
-          </a>
-        </section>
+<section className="relative isolate w-full overflow-hidden bg-[#030d20]">
+  <div className="relative w-full">
+    <img
+      src="/images/mil-cidade-tecnologia.png"
+      alt="MIL Contábil IA — cidade inteligente e tecnologia conectada"
+      className="block h-auto w-full object-contain"
+    />
+
+
+{/* Botão invisível sobre Conheça a Plataforma */}
+<a
+  href="#funcionalidades"
+  aria-label="Conheça a Plataforma"
+  className="absolute left-[3%] top-[55%] z-10 h-[9%] w-[20%]"
+/>
+
+{/* Botão invisível sobre Solicitar Demonstração */}
+<a
+  href="#contato"
+  aria-label="Solicitar Demonstração"
+  className="absolute left-[24%] top-[55%] z-10 h-[9%] w-[22%]"
+/>
+
+
+  </div>
+
+  <a
+    href="#funcionalidades"
+    aria-label="Conhecer as funcionalidades da plataforma"
+    className="absolute bottom-3 left-1/2 z-20 flex h-10 w-10 -translate-x-1/2 items-center justify-center rounded-full border border-white/30 bg-[#071426]/80 text-white shadow-lg transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+  >
+    <ArrowDown size={19} />
+  </a>
+</section>
 
         <section
           id="funcionalidades"
           aria-labelledby="features-heading"
-          className="scroll-mt-20 bg-[#f7f9fc] py-20 text-slate-900 sm:py-24"
+          className="scroll-mt-20 bg-[#071426] py-20 text-white sm:py-24"
         >
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="mx-auto max-w-3xl text-center">
-              <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-blue-700">
+              <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-amber-300">
                 Plataforma
               </p>
               <h2
                 id="features-heading"
-                className="mt-3 text-3xl font-black tracking-tight text-[#0b1b2c] sm:text-4xl"
+                className="mt-3 text-3xl font-black tracking-tight text-white sm:text-4xl"
               >
                 Tecnologia para uma rotina mais organizada
               </h2>
-              <p className="mt-4 text-base leading-7 text-slate-600">
+              <p className="mt-4 text-base leading-7 text-slate-300">
                 Conheça os recursos disponíveis e acompanhe com transparência o
                 que ainda está em desenvolvimento.
               </p>
@@ -609,15 +532,14 @@ export default function PublicLandingPage({
                 const Icon = feature.icon;
                 return (
                   <article
-                    key={feature.title}
-                    className={`rounded-2xl border bg-white p-6 shadow-sm transition hover:-translate-y-1 hover:shadow-lg ${
-                      feature.upcoming
-                        ? "border-dashed border-slate-300"
-                        : "border-slate-200"
-                    }`}
+                    className={`rounded-2xl border bg-[#10243b] p-6 shadow-lg shadow-blue-950/30 transition hover:-translate-y-1 hover:border-amber-300/50 hover:shadow-xl ${
+  feature.upcoming
+    ? "border-dashed border-blue-300/30"
+    : "border-blue-300/20"
+}`}
                   >
                     <div className="flex items-start justify-between gap-4">
-                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
+                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-400/10 text-amber-300">
                         <Icon size={21} />
                       </span>
                       <span
@@ -630,20 +552,55 @@ export default function PublicLandingPage({
                         {feature.status}
                       </span>
                     </div>
-                    <h3 className="mt-5 text-lg font-extrabold text-[#10243b]">
+                    <h3 className="mt-5 text-lg font-extrabold text-white">
                       {feature.title}
                     </h3>
-                    <p className="mt-2 text-sm leading-6 text-slate-600">
+                    <p className="mt-2 text-sm leading-6 text-slate-300">
                       {feature.description}
                     </p>
                   </article>
                 );
               })}
             </div>
-            <p className="mt-6 text-center text-xs leading-5 text-slate-500">
+            <p className="mt-6 text-center text-xs leading-5 text-slate-400">
               A disponibilidade dos recursos pode variar conforme a configuração
               do ambiente e as permissões da conta.
             </p>
+          </div>
+        </section>
+
+        <section
+          id="planos"
+          aria-labelledby="plans-heading"
+          className="scroll-mt-20 bg-[#10243b] px-4 py-16 text-white sm:px-6 lg:px-8"
+        >
+          <div className="mx-auto max-w-5xl">
+            <h2 id="plans-heading" className="text-3xl font-black sm:text-4xl">
+              Planos e teste gratuito
+            </h2>
+            <p className="mt-4 max-w-2xl text-base leading-7 text-slate-200">
+              Conheça os planos por empresa. Nossa equipe orienta o cadastro do
+              escritório e informa as condições do teste gratuito para empresas elegíveis.
+            </p>
+            <ul className="mt-6 grid gap-3 sm:grid-cols-3">
+              {["Essencial", "Profissional", "Empresarial"].map((plan) => (
+                <li key={plan} className="rounded-xl border border-white/20 bg-[#071426] p-5 font-bold">
+                  {plan}
+                </li>
+              ))}
+            </ul>
+            <div className="mt-8 flex flex-wrap gap-3">
+              <a href="#contato" className="rounded-xl bg-amber-300 px-5 py-3 font-bold text-[#071426] hover:bg-amber-200">
+                Solicitar demonstração
+              </a>
+              <button
+                type="button"
+                onClick={onLogin}
+                className="rounded-xl border border-white/40 px-5 py-3 font-bold hover:bg-white/10"
+              >
+                Entrar para contratar
+              </button>
+            </div>
           </div>
         </section>
 
@@ -1182,7 +1139,7 @@ export default function PublicLandingPage({
                 type="text"
                 value={milaInput}
                 onChange={(event) => setMilaInput(event.target.value)}
-                maxLength={1200}
+                maxLength={MILA_MAX_MESSAGE_LENGTH}
                 disabled={milaLoading}
                 aria-label="Mensagem para a Mila"
                 placeholder="Digite sua mensagem..."

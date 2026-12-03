@@ -25,6 +25,13 @@ const STATUS_BY_ERROR_NAME: Record<string, number> = {
 export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction): void {
   const error = err as Error & { code?: string };
 
+  if (error.code === "P4020") {
+    res.status(403).json({
+      error: "As alterações operacionais estão bloqueadas. Regularize a assinatura da empresa.",
+    });
+    return;
+  }
+
   // Erros de constraint do Postgres que escaparam da validação da service
   // (ex: corrida entre duas requisições simultâneas criando o mesmo CNPJ)
   // — traduzidos para 409 em vez de virar um 500 genérico.

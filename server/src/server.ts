@@ -7,11 +7,13 @@ import { env } from "./config/env.js";
 import { closePool } from "./db/pool.js";
 import { startObligationStatusJob } from "./jobs/obligation-status.job.js";
 import { startPasswordResetJob } from "./jobs/password-reset.job.js";
+import { startCompanyBillingJob } from "./jobs/company-billing.job.js";
 
 const app = createApp();
 startBackgroundJobsIfEnabled(env.disableBackgroundJobs, () => {
   startObligationStatusJob();
   startPasswordResetJob();
+  startCompanyBillingJob();
 });
 
 const server = app.listen(env.port, () => {

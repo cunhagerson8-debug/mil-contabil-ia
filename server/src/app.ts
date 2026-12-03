@@ -19,6 +19,7 @@ import { taxObligationsRouter } from "./routes/taxObligations.routes.js";
 import { employeesRouter } from "./routes/employees.routes.js";
 import { milAuditorRoutes } from "./routes/mil-auditor.routes.js";
 import { subscriptionsRouter } from "./routes/subscriptions.routes.js";
+import { companyBillingRouter } from "./routes/company-billing.routes.js";
 import { aiChatRouter } from "./routes/ai-chat.routes.js";
 import { adminFirmsRouter } from "./routes/admin-firms.routes.js";
 import { milaRouter } from "./routes/mila.routes.js";
@@ -52,6 +53,7 @@ export function createApp(): Application {
   app.use("/api/employees", employeesRouter);
   app.use("/api/auditor", milAuditorRoutes);
   app.use("/api/subscriptions", subscriptionsRouter);
+  app.use("/api/company-billing", companyBillingRouter);
   app.use("/api/ai", aiChatRouter);
   app.use("/api/public/mila", milaRouter);
   app.use("/api/public/mila/leads", publicCommercialLeadRouter);
