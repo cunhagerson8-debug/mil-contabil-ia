@@ -3,9 +3,12 @@ export interface PublicMilaMessage {
   content: string;
 }
 
+export type MilaCertificateProduct = "e-CPF" | "e-CNPJ";
+
 export interface PublicMilaChatInput {
   message: string;
   history: PublicMilaMessage[];
+  certificateProduct?: MilaCertificateProduct;
 }
 
 export const MILA_MAX_MESSAGE_LENGTH = 1200;
@@ -31,7 +34,7 @@ export async function sendMilaMessage(input: PublicMilaChatInput): Promise<{ res
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "omit",
-      body: JSON.stringify({ message, history }),
+      body: JSON.stringify({ message, history, certificateProduct: input.certificateProduct }),
     });
   } catch {
     throw new Error("Não foi possível conectar com a Mila agora. Tente novamente mais tarde.");

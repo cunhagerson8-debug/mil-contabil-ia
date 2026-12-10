@@ -25,6 +25,7 @@ import { adminFirmsRouter } from "./routes/admin-firms.routes.js";
 import { milaRouter } from "./routes/mila.routes.js";
 import { publicCommercialLeadRouter } from "./routes/publicCommercialLead.routes.js";
 import { adminCommercialLeadRouter } from "./routes/adminCommercialLead.routes.js";
+import { adminCertificateSales, certificateSalesWebhook, partnerCertificateSales, publicCertificateSales } from "./routes/certificate-commerce.routes.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -58,8 +59,11 @@ export function createApp(): Application {
   app.use("/api/public/mila", milaRouter);
   app.use("/api/public/mila/leads", publicCommercialLeadRouter);
   app.use("/api/admin/commercial-leads", adminCommercialLeadRouter);
+  app.use("/api/public/certificate-sales", publicCertificateSales);
+  app.use("/api/admin/certificate-sales", adminCertificateSales);
+  app.use("/api/partner/certificate-sales", partnerCertificateSales);
+  app.use("/api/certificate-sales/webhooks", certificateSalesWebhook);
   const frontendDist = fileURLToPath(new URL("../../dist", import.meta.url));
-
 app.use(express.static(frontendDist));
 
 app.use((req, res, next) => {

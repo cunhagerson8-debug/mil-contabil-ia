@@ -18,14 +18,16 @@ import {
 } from "lucide-react";
 import { useAuth } from "../auth/AuthContext";
 import CommercialLeadsPanel from "./CommercialLeadsPanel";
+import CertificateSalesPanel from "./CertificateSalesPanel";
 
-type SiteTab = "videos" | "partners" | "news" | "requests";
+type SiteTab = "videos" | "partners" | "news" | "requests" | "certificates";
 
 const tabs: Array<{ id: SiteTab; label: string; icon: typeof Video }> = [
   { id: "videos", label: "Vídeos", icon: Video },
   { id: "partners", label: "Parceiros", icon: Handshake },
   { id: "news", label: "Notícias", icon: FileText },
   { id: "requests", label: "Solicitações comerciais", icon: Inbox },
+  { id: "certificates", label: "Certificados digitais", icon: BadgeCheck },
 ];
 
 const fieldClass =
@@ -131,6 +133,7 @@ export default function GestaoSite() {
           {activeTab === "partners" && <PartnersPanel />}
           {activeTab === "news" && <NewsPanel />}
           {activeTab === "requests" && <RequestsPanel />}
+          {activeTab === "certificates" && <CertificateSalesPanel />}
         </div>
       </div>
     </div>

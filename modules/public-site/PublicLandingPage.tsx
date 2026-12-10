@@ -22,13 +22,15 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { MILA_MAX_MESSAGE_LENGTH, sendMilaMessage as requestMilaResponse } from "../../services/publicMilaApi";
+import { MILA_MAX_MESSAGE_LENGTH, sendMilaMessage as requestMilaResponse, type MilaCertificateProduct } from "../../services/publicMilaApi";
 import { submitPublicCommercialLead } from "../../services/publicCommercialLeadApi";
 import MilaLeadCapture from "./MilaLeadCapture";
+import CertificateSales, { CertificateHighlight, CertificateOrderForm, certificateSalesPath, formatCertificatePrice, loadCertificateCatalog, type CertificateCatalog, type CertificateOrigin } from "./CertificateSales";
 
 interface PublicLandingPageProps {
   onLogin: () => void;
   onRegister: () => void;
+  certificatesPage?: boolean;
 }
 
 interface MilaChatMessage {
@@ -65,6 +67,7 @@ const MILA_OPTIONS = [
 const navigation = [
   { label: "Funcionalidades", href: "#funcionalidades" },
   { label: "Planos", href: "#planos" },
+  { label: "Certificados", href: certificateSalesPath },
   { label: "Vídeos", href: "#videos" },
   { label: "Parceiros", href: "#parceiros" },
   { label: "Novidades", href: "#novidades" },
@@ -242,6 +245,7 @@ function MilaFormattedMessage({ content }: { content: string }) {
 export default function PublicLandingPage({
   onLogin,
   onRegister,
+  certificatesPage = false,
 }: PublicLandingPageProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [milaOpen, setMilaOpen] = useState(false);
@@ -249,6 +253,20 @@ export default function PublicLandingPage({
   const [milaInput, setMilaInput] = useState("");
   const [milaLoading, setMilaLoading] = useState(false);
   const [milaError, setMilaError] = useState<string | null>(null);
+  const [milaCertificateProduct, setMilaCertificateProduct] = useState<MilaCertificateProduct>();
+  const [certificateCatalog, setCertificateCatalog] = useState<CertificateCatalog | null>(null);
+  const [certificateOrigin, setCertificateOrigin] = useState<CertificateOrigin>("mil_contabil_mila");
+  const certificateCode = milaCertificateProduct === "e-CPF" ? "e-cpf" : "e-cnpj";
+  const certificatePrice = certificateCatalog?.[certificateCode];
+  useEffect(() => {
+    if (!certificatesPage) return;
+    const controller = new AbortController();
+    loadCertificateCatalog(controller.signal).then(setCertificateCatalog).catch(() => {
+      if (!controller.signal.aborted) setCertificateCatalog({});
+    });
+    return () => controller.abort();
+  }, [certificatesPage]);
+
   const [milaLeadCaptureOpen, setMilaLeadCaptureOpen] = useState(false);
   const milaChatMessagesRef = useRef<HTMLDivElement>(null);
   const demoSubmitInProgressRef = useRef(false);
@@ -273,6 +291,11 @@ export default function PublicLandingPage({
   }
 
   useEffect(() => {
+    const sectionId = window.location.hash.slice(1);
+    if (sectionId) document.getElementById(sectionId)?.scrollIntoView();
+  }, []);
+
+  useEffect(() => {
     if (milaOpen && milaChatMessagesRef.current) {
       milaChatMessagesRef.current.scrollTo({
         top: milaChatMessagesRef.current.scrollHeight,
@@ -287,6 +310,19 @@ export default function PublicLandingPage({
 
     setMilaInput("");
     setMilaError(null);
+    if (milaCertificateProduct) {
+      if (/^(?:sim|quero prosseguir|sim,? quero prosseguir|quero falar com (?:a equipe|um atendente)|atendimento humano)[.!]?$/i.test(message)) {
+        setMilaMessages((current) => [...current, { role: "user", content: message }]);
+        openMilaLeadCapture();
+        return;
+      }
+      setMilaMessages((current) => [...current, { role: "user", content: message }, {
+        role: "assistant",
+        content: `${certificatePrice === undefined ? "O preço está indisponível no momento." : `O ${milaCertificateProduct} custa ${formatCertificatePrice(certificatePrice)}.`} A confirmação do modelo, da validade, da documentação e da emissão depende das condições da certificadora. Para falar com a equipe, use o formulário de solicitação nesta conversa.`,
+      }]);
+      return;
+    }
+
     setMilaLoading(true);
     setMilaMessages((current) => [...current, { role: "user", content: message }]);
 
@@ -307,6 +343,30 @@ export default function PublicLandingPage({
   function handleMilaSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void sendMilaMessage(milaInput);
+  }
+
+  function startCertificateConversation(product: MilaCertificateProduct) {
+    setMilaOpen(true);
+    setMilaCertificateProduct(product);
+    setCertificateOrigin("mil_contabil_site");
+    setMilaInput("");
+    setMilaError(null);
+    setMilaLeadCaptureOpen(true);
+    setMilaMessages([{
+      role: "assistant",
+      content: `Você selecionou o ${product}. Envie a solicitação abaixo para que a equipe confirme a documentação e oriente a contratação e a emissão.`,
+    }]);
+  }
+
+  function openMilaLeadCapture() {
+    setCertificateOrigin("mil_contabil_mila");
+    setMilaLeadCaptureOpen(true);
+    if (!milaCertificateProduct) return;
+
+    setMilaMessages((current) => [...current, {
+      role: "assistant",
+      content: "Você pode deixar seu contato no formulário abaixo e autorizar o retorno da equipe. Esse envio registra seu interesse comercial. Compartilhe apenas seus dados de contato no formulário e evite enviar documentos, senhas ou dados de cartão no chat.",
+    }]);
   }
 
   async function handleDemoLeadSubmit(event: FormEvent<HTMLFormElement>) {
@@ -362,7 +422,7 @@ export default function PublicLandingPage({
       <header className="sticky top-0 z-50 border-b border-white/10 bg-[#071426]/90 backdrop-blur-xl">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6 lg:px-8">
           <a
-            href="#inicio"
+            href={certificatesPage ? "/#inicio" : "#inicio"}
             className="flex min-w-0 flex-1 items-center gap-2 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 sm:gap-3 lg:flex-none"
             aria-label="MIL Contábil IA — início"
             onClick={closeMenu}
@@ -386,7 +446,8 @@ export default function PublicLandingPage({
             {navigation.map((item) => (
               <a
                 key={item.href}
-                href={item.href}
+                href={certificatesPage && item.href.startsWith("#") ? `/${item.href}` : item.href}
+                aria-current={certificatesPage && item.href === certificateSalesPath ? "page" : undefined}
                 className="text-sm font-medium text-slate-300 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
               >
                 {item.label}
@@ -433,7 +494,8 @@ export default function PublicLandingPage({
               {navigation.map((item) => (
                 <a
                   key={item.href}
-                  href={item.href}
+                  href={certificatesPage && item.href.startsWith("#") ? `/${item.href}` : item.href}
+                  aria-current={certificatesPage && item.href === certificateSalesPath ? "page" : undefined}
                   onClick={closeMenu}
                   className="rounded-lg px-3 py-3 text-sm font-medium text-slate-200 hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
                 >
@@ -468,6 +530,14 @@ export default function PublicLandingPage({
       </header>
 
       <main>
+        {certificatesPage ? (
+          <CertificateSales
+            onMila={() => setMilaOpen(true)}
+            milaLoading={milaLoading}
+            onContract={startCertificateConversation}
+            catalog={certificateCatalog}
+          />
+        ) : <>
 
 
 <section className="relative isolate w-full overflow-hidden bg-[#030d20]">
@@ -504,6 +574,7 @@ export default function PublicLandingPage({
     <ArrowDown size={19} />
   </a>
 </section>
+        <CertificateHighlight />
 
         <section
           id="funcionalidades"
@@ -988,6 +1059,7 @@ export default function PublicLandingPage({
             </div>
           </div>
         </section>
+        </>}
       </main>
 
       <footer className="border-t border-white/10 bg-[#050f1d]">
@@ -1101,7 +1173,7 @@ export default function PublicLandingPage({
               </p>
             )}
 
-            <div className="space-y-2 pl-10">
+            {!milaCertificateProduct && <div className="space-y-2 pl-10">
               <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
                 Atalhos
               </p>
@@ -1117,19 +1189,26 @@ export default function PublicLandingPage({
                   <ArrowRight size={15} className="shrink-0 text-blue-700" />
                 </button>
               ))}
-            </div>
-            <div className="pl-10">
+            </div>}
+            {!milaLeadCaptureOpen && <div className="pl-10">
               <button
                 type="button"
-                onClick={() => setMilaLeadCaptureOpen(true)}
+                onClick={openMilaLeadCapture}
                 className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-left text-sm font-bold text-[#0b2340] transition hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
               >
-                Quero receber contato
+                {milaCertificateProduct ? "Solicitar atendimento humano" : "Quero receber contato"}
                 <ArrowRight size={15} className="shrink-0 text-amber-700" />
               </button>
-            </div>
+            </div>}
             {milaLeadCaptureOpen && (
-              <MilaLeadCapture onClose={() => setMilaLeadCaptureOpen(false)} />
+              milaCertificateProduct
+                ? <CertificateOrderForm key={milaCertificateProduct} initialProduct={certificateCode} origin={certificateOrigin} price={certificatePrice} />
+                : <MilaLeadCapture onClose={() => setMilaLeadCaptureOpen(false)} />
+            )}
+            {!certificatesPage && (
+              <a href={certificateSalesPath} className="font-semibold text-blue-800 underline">
+                Conhecer certificados
+              </a>
             )}
           </div>
 

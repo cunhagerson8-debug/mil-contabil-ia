@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { CheckCircle2, Loader2, X } from "lucide-react";
 import { submitPublicCommercialLead } from "../../services/publicCommercialLeadApi";
+import type { MilaCertificateProduct } from "../../services/publicMilaApi";
 
 type CommercialLeadInterest = "software_subscription" | "accounting_services" | "both" | "undecided";
 
@@ -32,11 +33,16 @@ const initialForm: LeadFormState = {
   website: "",
 };
 
-export default function MilaLeadCapture({ onClose }: { onClose: () => void }) {
+export default function MilaLeadCapture({ onClose, certificateProduct }: {
+  onClose: () => void;
+  certificateProduct?: MilaCertificateProduct;
+}) {
   const [form, setForm] = useState(initialForm);
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const productDetails = certificateProduct ? `Interesse em certificado digital ${certificateProduct}.` : "";
+  const detailsMaxLength = productDetails ? 500 - productDetails.length - 1 : 500;
 
   function update<K extends keyof LeadFormState>(
     key: K,
@@ -47,7 +53,8 @@ export default function MilaLeadCapture({ onClose }: { onClose: () => void }) {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!form.consent || !form.serviceInterest || loading) return;
+    if (!form.consent || (!certificateProduct && !form.serviceInterest) || loading) return;
+    const details = [productDetails, form.voluntaryDetails.trim()].filter(Boolean).join("\n");
 
     setLoading(true);
     setError(null);
@@ -56,8 +63,8 @@ export default function MilaLeadCapture({ onClose }: { onClose: () => void }) {
         name: form.name,
         whatsapp: form.whatsapp,
         email: form.email || undefined,
-        serviceInterest: form.serviceInterest,
-        voluntaryDetails: form.voluntaryDetails || undefined,
+        serviceInterest: form.serviceInterest || "undecided",
+        voluntaryDetails: details || undefined,
         consent: true,
         website: form.website,
       });
@@ -79,7 +86,7 @@ export default function MilaLeadCapture({ onClose }: { onClose: () => void }) {
         <div className="flex items-start gap-3">
           <CheckCircle2 size={20} className="mt-0.5 shrink-0 text-emerald-600" />
           <div>
-            <p className="font-bold text-slate-900">Solicitação recebida</p>
+            <p className="font-bold text-slate-900">{certificateProduct ? "Interesse registrado" : "Solicitação recebida"}</p>
             <p className="mt-1 leading-5">
               O servidor confirmou o recebimento. Nossa equipe poderá entrar em contato pelo WhatsApp.
             </p>
@@ -167,7 +174,9 @@ export default function MilaLeadCapture({ onClose }: { onClose: () => void }) {
           />
         </label>
 
-        <label className="block text-xs font-bold text-slate-700">
+        {certificateProduct ? (
+          <p className="text-xs font-bold text-slate-700">Interesse em certificado digital {certificateProduct}</p>
+        ) : <label className="block text-xs font-bold text-slate-700">
           Interesse
           <select
             name="serviceInterest"
@@ -182,14 +191,14 @@ export default function MilaLeadCapture({ onClose }: { onClose: () => void }) {
             <option value="" disabled>Selecione uma opção</option>
             {interestOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
-        </label>
+        </label>}
 
         <label className="block text-xs font-bold text-slate-700">
           Informações adicionais <span className="font-normal text-slate-400">(opcional)</span>
           <textarea
             name="voluntaryDetails"
             rows={3}
-            maxLength={500}
+            maxLength={detailsMaxLength}
             value={form.voluntaryDetails}
             onChange={(event) => update("voluntaryDetails", event.target.value)}
             placeholder="Compartilhe apenas informações comerciais que considerar necessárias."

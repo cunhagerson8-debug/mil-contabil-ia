@@ -49,6 +49,7 @@ import AIChatSection   from "./modules/ai-chat/AIChatSection";
 import MilAuditor from "./modules/mil-auditor/MilAuditor";
 import Escritorios from "./modules/escritorios/Escritorios";
 import PublicLandingPage from "./modules/public-site/PublicLandingPage";
+import { certificateSalesPath } from "./modules/public-site/CertificateSales";
 import GestaoSite from "./modules/gestao-site/GestaoSite";
 import FirmBrandMark from "./modules/branding/FirmBrandMark";
 
@@ -963,14 +964,18 @@ function PublicFlow({
   showLogin?: boolean;
 }) {
   const [screen, setScreen] = useState<"home" | "login" | "forgot" | "register">(
-    notice || showLogin ? "login" : "home",
+    notice || showLogin || window.location.hash === "#entrar"
+      ? "login"
+      : window.location.hash === "#cadastro" ? "register" : "home",
   );
+  const certificatesPage = isCertificateSalesPath();
 
   if (screen === "home") {
     return (
       <PublicLandingPage
-        onLogin={() => setScreen("login")}
-        onRegister={() => setScreen("register")}
+        certificatesPage={certificatesPage}
+        onLogin={() => certificatesPage ? window.location.assign("/#entrar") : setScreen("login")}
+        onRegister={() => certificatesPage ? window.location.assign("/#cadastro") : setScreen("register")}
       />
     );
   }
@@ -1011,6 +1016,10 @@ const INITIAL_PASSWORD_RESET_TOKEN: string | null = (() => {
   return token;
 })();
 
+function isCertificateSalesPath() {
+  return window.location.pathname.replace(/\/$/, "") === certificateSalesPath;
+}
+
 function AppGate() {
   const { logout } = useAuth();
   const [inviteToken, setInviteToken] = useState<string | null>(INITIAL_INVITE_TOKEN);
@@ -1049,6 +1058,10 @@ function AppGate() {
         }}
       />
     );
+  }
+
+  if (isCertificateSalesPath()) {
+    return <PublicFlow notice={notice} showLogin={showLogin} />;
   }
 
   return (

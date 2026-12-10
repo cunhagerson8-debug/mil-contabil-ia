@@ -50,6 +50,41 @@ test("Mila service forwards bounded session context to its generator", async () 
   assert.deepEqual(received, { message: "Conhecer os planos", historyLength: 1 });
 });
 
+for (const product of ["e-CPF", "e-CNPJ"] as const) {
+  test(`Mila keeps the ${product} sales policy across a simulated conversation`, async (t) => {
+    const replies = [
+      `O ${product} custa R$ 150,00. Para que você precisa do certificado?`,
+      `O preço anunciado do ${product} é R$ 150,00. Modelo, validade, documentação e emissão dependem das condições da certificadora.`,
+      "Você pode registrar o interesse pelo formulário de contato nesta conversa, com seu consentimento. Evite enviar senhas ou dados de cartão.",
+    ];
+    let turn = 0;
+    t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : await (input as Request).json();
+      const instruction = body.systemInstruction.parts[0].text;
+      assert.match(instruction, /O catálogo em \/certificados é a fonte oficial de preços/);
+      assert.doesNotMatch(instruction, /R\$\s*\d/);
+      assert.ok(instruction.includes(`produto selecionado na vitrine para esta conversa é ${product}`));
+      assert.match(instruction, /modelo, da validade, da documentação exigida e da emissão/);
+      assert.match(instruction, /Não solicite no chat dados de cartão/);
+      return Response.json({ candidates: [{ content: { role: "model", parts: [{ text: replies[turn++] }] } }] });
+    });
+
+    const history: Array<{ role: "user" | "assistant"; content: string }> = [];
+    for (const message of ["Quero contratar.", "Preciso assinar documentos. O preço muda se for A3?", "Como deixo meu interesse?"]) {
+      const response = await milaService.chat({ message, history, certificateProduct: product });
+      assert.equal(response, replies[history.length / 2]);
+      history.push({ role: "user", content: message }, { role: "assistant", content: response });
+    }
+    assert.equal(turn, replies.length);
+
+    const outdated = createMilaService(async () => "Clique no botão “Solicitar certificado” para continuar.");
+    const corrected = await outdated.chat({ message: "Quero prosseguir", history, certificateProduct: product });
+    assert.ok(corrected.includes("O preço oficial está na vitrine de certificados (/certificados)."));
+    assert.match(corrected, /formulário de contato na conversa/);
+    assert.doesNotMatch(corrected, /solicitar certificado/i);
+  });
+}
+
 test("Mila service rejects invalid messages before invoking its generator", async () => {
   let generatorCalled = false;
   const service = createMilaService(async () => {
@@ -63,6 +98,10 @@ test("Mila service rejects invalid messages before invoking its generator", asyn
   );
   await assert.rejects(
     service.chat({ message: "x".repeat(1201), history: [] }),
+    (error: unknown) => error instanceof Error && error.name === "ZodError",
+  );
+  await assert.rejects(
+    service.chat({ message: "Oi", certificateProduct: "A3" }),
     (error: unknown) => error instanceof Error && error.name === "ZodError",
   );
   assert.equal(generatorCalled, false);
@@ -138,7 +177,7 @@ test("Mila public POST accepts conversation turns without login and enforces val
     assert.equal(res.status, 200);
     assert.deepEqual(await res.json(), { response: `Resposta: ${message}` });
   }
-  assert.deepEqual(generator.mock.calls[0].arguments, [shortcuts[0], history]);
+  assert.deepEqual(generator.mock.calls[0].arguments, [shortcuts[0], history, undefined]);
 
   for (const body of [
     { message: " " },
