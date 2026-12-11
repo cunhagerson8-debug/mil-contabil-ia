@@ -150,7 +150,7 @@ test("isolated PostgreSQL: Mila and direct orders, settlement, duplicate events,
     }
   });
 
-test("isolated HTTP: Mila to guest order, private admin routes and authenticated Mercado Pago notification",
+test("isolated HTTP: catalog, site and Mila orders, admin listing and sandbox webhook",
   { skip: !port }, async t => {
     assert.match(port!, /^\d{1,5}$/);
     const client = new Client({ host: "127.0.0.1", port: Number(port), user: "postgres", database: "postgres" });
@@ -160,7 +160,7 @@ test("isolated HTTP: Mila to guest order, private admin routes and authenticated
     await client.query("CREATE ROLE mil_platform_login LOGIN NOINHERIT; GRANT mil_platform_admin TO mil_platform_login");
     await client.query(await readFile(migration, "utf8"));
     await client.query(await readFile(historyMigration, "utf8"));
-    await client.query("UPDATE certificate_sale_products SET price_cents = 10000");
+    await client.query(await readFile(new URL("../../database/migrations/039_certificate_launch_prices.sql", import.meta.url), "utf8"));
     await client.query("COMMIT");
     t.after(async () => {
       try {
@@ -185,6 +185,12 @@ test("isolated HTTP: Mila to guest order, private admin routes and authenticated
     const { createApp } = await import("../src/app.js");
     const { closePool } = await import("../src/db/pool.js");
     const { milaService } = await import("../src/services/mila.service.js");
+    const { authService } = await import("../src/services/auth.service.js");
+    const adminId = randomUUID();
+    t.mock.method(authService, "verifyToken", () => ({ sub: adminId, role: "platform_admin" }));
+    t.mock.method(authService, "getUserById", async () => ({
+      id: adminId, firmId: null, role: "platform_admin", status: "active",
+    }));
     t.mock.method(milaService, "chat", async () => "Selecione e-CNPJ no formulário de certificados.");
     const server = createApp().listen(0, "127.0.0.1");
     t.after(async () => {
@@ -200,6 +206,11 @@ test("isolated HTTP: Mila to guest order, private admin routes and authenticated
     });
     assert.equal((await fetch(base + "/api/admin/certificate-sales")).status, 401);
     assert.equal((await fetch(base + "/api/partner/certificate-sales")).status, 401);
+    const catalog = await fetch(base + "/api/public/certificate-sales/catalog");
+    assert.equal(catalog.status, 200);
+    assert.deepEqual(await catalog.json(), { products: [
+      { code: "e-cnpj", price_cents: 15000 }, { code: "e-cpf", price_cents: 15000 },
+    ] });
     const chat = await post("/api/public/mila/chat", { message: "Preciso de e-CNPJ" });
     assert.match((await chat.json()).response, /e-CNPJ/);
     const order = await post("/api/public/certificate-sales/orders", {
@@ -210,12 +221,26 @@ test("isolated HTTP: Mila to guest order, private admin routes and authenticated
     assert.deepEqual(await order.json(), { accepted: true });
     const { rows: [saved] } = await client.query("SELECT id, origin FROM certificate_sale_orders");
     assert.equal(saved.origin, "mil_contabil_mila");
-    await client.query("UPDATE certificate_sale_orders SET sandbox_checkout_started = true");
+    const siteOrder = await post("/api/public/certificate-sales/orders", {
+      requestId: randomUUID(), accessKey: randomBytes(32).toString("hex"), origin: "mil_contabil_site",
+      product: "e-cpf", name: "Site fixture", email: "site@example.invalid", consent: true,
+    });
+    assert.equal(siteOrder.status, 201);
+    const panel = await fetch(base + "/api/admin/certificate-sales", {
+      headers: { Authorization: "Bearer fixture" },
+    });
+    assert.equal(panel.status, 200);
+    const { orders } = await panel.json();
+    assert.deepEqual(
+      orders.map(({ origin, product, price_cents }) => [origin, product, price_cents]).sort(),
+      [["mil_contabil_mila", "e-cnpj", 15000], ["mil_contabil_site", "e-cpf", 15000]],
+    );
+    await client.query("UPDATE certificate_sale_orders SET sandbox_checkout_started = true WHERE id = $1", [saved.id]);
     let providerStatus = "pending";
     t.mock.method(User.prototype, "get", async () => ({ id: 321, site_id: "MLB", tags: ["test_user"] }));
     const lookup = t.mock.method(Payment.prototype, "get", async () => ({
       id: 12345, live_mode: false, collector_id: 321, external_reference: "certificate-sale:" + saved.id,
-      status: providerStatus, currency_id: "BRL", transaction_amount: 100, payment_method_id: "pix",
+      status: providerStatus, currency_id: "BRL", transaction_amount: 150, payment_method_id: "pix",
     }));
     const webhook = "/api/certificate-sales/webhooks/mercadopago?data.id=12345";
     assert.equal((await post(webhook, {})).status, 401);
