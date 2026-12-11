@@ -2,10 +2,9 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { test } from "node:test";
-import express from "express";
 import type { PoolClient } from "pg";
 
-test("the public catalog and Mila/manual requests use the catalog without creating payments", async t => {
+test("commercial routes expose the catalog and orders with production sandbox protections", async t => {
   process.env.DATABASE_URL = "postgres://mil_app@127.0.0.1:1/postgres";
   process.env.ADMIN_DATABASE_URL = "postgres://mil_platform_login@127.0.0.1:1/postgres";
   process.env.JWT_SECRET = "fixture-unused";
@@ -16,8 +15,7 @@ test("the public catalog and Mila/manual requests use the catalog without creati
 
   const { adminPool, closePool } = await import("../src/db/pool.js");
   const { authService } = await import("../src/services/auth.service.js");
-  const { adminCertificateSales, publicCertificateSales, certificateSalesWebhook } = await import("../src/routes/certificate-commerce.routes.js");
-  const { errorHandler } = await import("../src/middleware/errorHandler.js");
+  const { createApp } = await import("../src/app.js");
   const catalog = [{ code: "e-cnpj", price_cents: 15000 }, { code: "e-cpf", price_cents: 15000 }];
   const requests: unknown[][] = [];
   const sql: string[] = [];
@@ -47,16 +45,10 @@ test("the public catalog and Mila/manual requests use the catalog without creati
   t.mock.method(adminPool, "connect", async () => connection);
   const adminId = randomUUID();
   t.mock.method(authService, "verifyToken", () => ({ sub: adminId, role: "platform_admin" }));
-  t.mock.method(authService, "getUserById", async () => ({
+  const user = t.mock.method(authService, "getUserById", async () => ({
     id: adminId, firmId: null, role: "platform_admin", status: "active",
   }));
-  const app = express()
-    .use(express.json())
-    .use("/sales", publicCertificateSales)
-    .use("/admin", adminCertificateSales)
-    .use("/webhooks", certificateSalesWebhook)
-    .use(errorHandler);
-  const server = app.listen(0, "127.0.0.1");
+  const server = createApp().listen(0, "127.0.0.1");
   t.after(async () => {
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     await closePool();
@@ -66,12 +58,14 @@ test("the public catalog and Mila/manual requests use the catalog without creati
   assert.ok(address && typeof address !== "string");
   const base = `http://127.0.0.1:${address.port}`;
 
-  const response = await fetch(base + "/sales/catalog");
+  const sales = base + "/api/public/certificate-sales";
+  const admin = base + "/api/admin/certificate-sales";
+  const response = await fetch(sales + "/catalog");
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { products: catalog });
   assert.equal(sql[0], "BEGIN READ ONLY");
   for (const [product, origin] of [["e-cpf", "mil_contabil_site"], ["e-cnpj", "mil_contabil_mila"]]) {
-    const order = await fetch(base + "/sales/orders", {
+    const order = await fetch(sales + "/orders", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -86,14 +80,23 @@ test("the public catalog and Mila/manual requests use the catalog without creati
     ["e-cpf", "mil_contabil_site", 15000],
     ["e-cnpj", "mil_contabil_mila", 15000],
   ]);
-  assert.equal((await fetch(base + "/admin")).status, 401);
-  const dashboard = await fetch(base + "/admin", { headers: { Authorization: "Bearer fixture" } });
+  assert.equal((await fetch(admin)).status, 401);
+  const dashboard = await fetch(admin, { headers: { Authorization: "Bearer fixture" } });
   assert.equal(dashboard.status, 200);
   assert.deepEqual((await dashboard.json()).orders, [
     { product: "e-cpf", origin: "mil_contabil_site", price_cents: 15000, payment_state: "awaiting_payment" },
     { product: "e-cnpj", origin: "mil_contabil_mila", price_cents: 15000, payment_state: "awaiting_payment" },
   ]);
-  const webhook = await fetch(base + "/webhooks/mercadopago", { method: "POST" });
+  process.env.CERTIFICATE_SALES_MP_TEST_NOTIFICATION_URL = "https://example.invalid/sandbox-webhook";
+  const checkout = await fetch(admin + "/orders/" + randomUUID() + "/sandbox-checkout", {
+    method: "POST", headers: { Authorization: "Bearer fixture" },
+  });
+  assert.equal(checkout.status, 503);
+  user.mock.mockImplementationOnce(async () => ({
+    id: adminId, firmId: randomUUID(), role: "firm_owner", status: "active",
+  }));
+  assert.equal((await fetch(admin, { headers: { Authorization: "Bearer fixture" } })).status, 403);
+  const webhook = await fetch(base + "/api/certificate-sales/webhooks/mercadopago", { method: "POST" });
   assert.equal(webhook.status, 503);
   assert.equal(sql.some(statement => /(?:INSERT INTO|UPDATE) certificate_sale_payments/.test(statement)), false);
 });
