@@ -7,6 +7,7 @@ const TENANT_ROLES = new Set([
   "accountant",
   "company_manager",
   "company_user",
+  "commercial_seller",
 ]);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const RLS_CONTEXT_TTL_SECONDS = 900;

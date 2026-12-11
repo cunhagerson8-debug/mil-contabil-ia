@@ -31,7 +31,7 @@ function assertPlatformAdmin(ctx: TenantContext): void {
   }
 }
 
-function toDto(row: CommercialLeadRow): CommercialLeadDto {
+export function toCommercialLeadDto(row: CommercialLeadRow): CommercialLeadDto {
   return {
     id: row.id,
     name: row.name,
@@ -66,7 +66,7 @@ function toInput(input: PublicCommercialLeadInput): PublicCommercialLeadRowInput
   };
 }
 
-async function withVerifiedAdmin<T>(
+export async function withVerifiedAdmin<T>(
   ctx: TenantContext,
   fn: (client: import("pg").PoolClient) => Promise<T>,
   readOnly = false,
@@ -81,8 +81,8 @@ async function withVerifiedAdmin<T>(
   });
 }
 
-async function withVerifiedSeller<T>(ctx: TenantContext, fn: (client: import("pg").PoolClient, firmId: string) => Promise<T>) {
-  if (!ctx.firmId || (ctx.role !== "accountant" && ctx.role !== "firm_owner")) {
+export async function withVerifiedSeller<T>(ctx: TenantContext, fn: (client: import("pg").PoolClient, firmId: string) => Promise<T>) {
+  if (!ctx.firmId || (ctx.role !== "accountant" && ctx.role !== "firm_owner" && ctx.role !== "commercial_seller")) {
     throw new ForbiddenError("Acesso restrito a vendedores cadastrados.");
   }
   const firmId = ctx.firmId;
@@ -119,14 +119,14 @@ export const commercialLeadService = {
   async listForPlatformAdmin(ctx: TenantContext, query: CommercialLeadListQuery) {
     return withVerifiedAdmin(ctx, async client => {
       const result = await commercialLeadRepository.list(client, query);
-      return { leads: result.rows.map(toDto), total: result.total, page: query.page, limit: query.limit };
+      return { leads: result.rows.map(toCommercialLeadDto), total: result.total, page: query.page, limit: query.limit };
     }, true);
   },
 
   async listForSeller(ctx: TenantContext, query: CommercialLeadListQuery) {
     return withVerifiedSeller(ctx, async client => {
       const result = await commercialLeadRepository.list(client, { ...query, seller: ctx.userId });
-      return { leads: result.rows.map(toDto), total: result.total, page: query.page, limit: query.limit };
+      return { leads: result.rows.map(toCommercialLeadDto), total: result.total, page: query.page, limit: query.limit };
     });
   },
 
@@ -142,7 +142,7 @@ export const commercialLeadService = {
     return withVerifiedAdmin(ctx, async client => {
       const row = await commercialLeadRepository.updateStatus(client, id, status, ctx.userId);
       if (!row) throw new NotFoundError("Solicitação comercial", id);
-      return toDto(row);
+      return toCommercialLeadDto(row);
     });
   },
 
@@ -151,7 +151,7 @@ export const commercialLeadService = {
       const result = await client.query(
         `SELECT s.user_id AS id, u.full_name AS name
           FROM commercial_lead_sellers s JOIN users u ON u.id = s.user_id AND u.firm_id = s.firm_id
-          WHERE s.active AND u.status = 'active' AND u.role IN ('firm_owner', 'accountant')
+          WHERE s.active AND u.status = 'active' AND u.role IN ('firm_owner', 'accountant', 'commercial_seller')
           ORDER BY u.full_name, s.user_id`,
       );
       return { sellers: result.rows };
@@ -176,7 +176,7 @@ export const commercialLeadService = {
       const seller = sellerId ? (await client.query(
         `SELECT s.firm_id FROM commercial_lead_sellers s
           JOIN users u ON u.id = s.user_id AND u.firm_id = s.firm_id
-          WHERE s.user_id = $1 AND s.active AND u.status = 'active' AND u.role IN ('firm_owner', 'accountant')
+          WHERE s.user_id = $1 AND s.active AND u.status = 'active' AND u.role IN ('firm_owner', 'accountant', 'commercial_seller')
           FOR SHARE OF s, u`, [sellerId],
       )).rows[0] : null;
       if (sellerId && !seller) throw new ValidationError("Vendedor indisponível.");
@@ -185,7 +185,7 @@ export const commercialLeadService = {
           WHERE id = $1 RETURNING *`, [id, sellerId, seller?.firm_id ?? null, ctx.userId],
       );
       if (!rows[0]) throw new NotFoundError("Solicitação comercial", id);
-      return toDto(rows[0]);
+      return toCommercialLeadDto(rows[0]);
     });
   },
 

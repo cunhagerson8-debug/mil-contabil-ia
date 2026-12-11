@@ -13,7 +13,7 @@ function handle(fn: (req: Request, res: Response) => Promise<void>): RequestHand
   });
 }
 import { adminCommercialLeadController } from "../controllers/adminCommercialLead.controller.js";
-import { requireAuth } from "../middleware/requireAuth.js";
+import { requireAuth, requireCommercialAuth } from "../middleware/requireAuth.js";
 import { requireRole } from "../middleware/requireRole.js";
 
 export const adminCommercialLeadRouter = Router();
@@ -48,7 +48,7 @@ adminCommercialLeadRouter.post("/:id/contacts", handle(async (req, res) => {
 }));
 
 export const sellerCommercialLeadRouter = Router();
-sellerCommercialLeadRouter.use(requireAuth);
+sellerCommercialLeadRouter.use(requireCommercialAuth);
 sellerCommercialLeadRouter.get("/", handle(async (req, res) => {
   res.json(await commercialLeadService.listForSeller(req.tenantContext!, commercialLeadListQuerySchema.parse(req.query)));
 }));

@@ -1,3 +1,4 @@
+import CommercialSellersPanel from "../comercial/CommercialSellersPanel";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import {
@@ -14,19 +15,21 @@ import {
   Send,
   ShieldCheck,
   Video,
+  Users,
   XCircle,
 } from "lucide-react";
 import { useAuth } from "../auth/AuthContext";
 import CommercialLeadsPanel from "./CommercialLeadsPanel";
 import CertificateSalesPanel from "./CertificateSalesPanel";
 
-type SiteTab = "videos" | "partners" | "news" | "requests" | "certificates";
+type SiteTab = "videos" | "partners" | "news" | "requests" | "certificates" | "sellers";
 
 const tabs: Array<{ id: SiteTab; label: string; icon: typeof Video }> = [
   { id: "videos", label: "Vídeos", icon: Video },
   { id: "partners", label: "Parceiros", icon: Handshake },
   { id: "news", label: "Notícias", icon: FileText },
   { id: "requests", label: "Solicitações comerciais", icon: Inbox },
+  { id: "sellers", label: "Vendedores", icon: Users },
   { id: "certificates", label: "Certificados digitais", icon: BadgeCheck },
 ];
 
@@ -36,7 +39,7 @@ const fieldClass =
 export default function GestaoSite() {
   const { hasRole } = useAuth();
   const [activeTab, setActiveTab] = useState<SiteTab>("videos");
-  const isCommercial = activeTab === "requests" || activeTab === "certificates";
+  const isCommercial = activeTab === "requests" || activeTab === "certificates" || activeTab === "sellers";
 
   if (!hasRole("platform_admin")) {
     return (
@@ -134,6 +137,7 @@ export default function GestaoSite() {
           {activeTab === "partners" && <PartnersPanel />}
           {activeTab === "news" && <NewsPanel />}
           {activeTab === "requests" && <RequestsPanel />}
+          {activeTab === "sellers" && <CommercialSellersPanel />}
           {activeTab === "certificates" && <CertificateSalesPanel />}
         </div>
       </div>

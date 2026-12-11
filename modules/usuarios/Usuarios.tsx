@@ -26,6 +26,7 @@ const STATUS_BADGE: Record<UserStatus, string> = {
 };
 
 const ROLE_BADGE: Record<UserRole, string> = {
+  commercial_seller: "bg-blue-100 text-blue-800",
   platform_admin:  "bg-violet-50 text-violet-700",
   firm_owner:      "bg-blue-50 text-blue-700",
   accountant:      "bg-teal-50 text-teal-700",

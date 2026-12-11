@@ -1,3 +1,4 @@
+import { adminSellerRouter, sellerProfileRouter } from "./routes/commercialSeller.routes.js";
 // =============================================================================
 // Montagem do app Express — middleware global + rotas.
 // =============================================================================
@@ -58,8 +59,10 @@ export function createApp(): Application {
   app.use("/api/ai", aiChatRouter);
   app.use("/api/public/mila", milaRouter);
   app.use("/api/public/mila/leads", publicCommercialLeadRouter);
+  app.use("/api/admin/sellers", adminSellerRouter);
   app.use("/api/admin/commercial-leads", adminCommercialLeadRouter);
   app.use("/api/seller/commercial-leads", sellerCommercialLeadRouter);
+  app.use("/api/seller", sellerProfileRouter);
   app.use("/api/public/certificate-sales", publicCertificateSales);
   app.use("/api/admin/certificate-sales", adminCertificateSales);
   app.use("/api/partner/certificate-sales", partnerCertificateSales);

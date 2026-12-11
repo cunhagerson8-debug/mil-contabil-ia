@@ -31,6 +31,7 @@ const USER_ROLES = new Set<UserRoleDb>([
   "accountant",
   "company_manager",
   "company_user",
+  "commercial_seller",
 ]);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -55,7 +56,7 @@ export const authService = {
       throw new UnauthorizedError("E-mail ou senha incorretos.");
     }
 
-    const { companyAccess, hrPermissions } = await withPlatformContext(async (client) => ({
+    const { companyAccess, hrPermissions } = user.role === "commercial_seller" ? { companyAccess: [], hrPermissions: [] } : await withPlatformContext(async (client) => ({
       companyAccess: await userRepository.findCompanyAccess(client, user.id),
       hrPermissions: await userRepository.findHrPermissions(client, user.id),
     }));
@@ -98,6 +99,7 @@ export const authService = {
         || user.role !== role
         || (sessionVersion !== undefined && user.session_version !== sessionVersion)
       ) return null;
+      if (role === "commercial_seller") return toAuthUserDto(user, [], []);
       const companyAccess = await userRepository.findCompanyAccess(client, userId);
       const hrPermissions = await userRepository.findHrPermissions(client, userId);
       return toAuthUserDto(user, companyAccess, hrPermissions);
@@ -108,6 +110,7 @@ export const authService = {
       return withPlatformContext(lookup);
     }
     if (!firmId) return null;
+    if (role === "commercial_seller") return withPlatformContext(lookup);
     return withTenantContext({ userId, firmId, role }, lookup);
   },
 

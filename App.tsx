@@ -1,3 +1,4 @@
+import SellerWorkspace from "./modules/comercial/SellerWorkspace";
 import React, { useState, useMemo, useEffect } from "react";
 import {
   LayoutDashboard, Building2, Users, ClipboardList, FileText,
@@ -1040,6 +1041,12 @@ function PublicFlow({
 // Token do convite é lido uma única vez no carregamento do módulo e removido da
 // URL imediatamente (evita vazamento via histórico/Referer e dupla leitura do StrictMode).
 const INITIAL_INVITE_TOKEN: string | null = (() => {
+  const hash = window.location.hash;
+  if (hash.startsWith("#/convite?")) {
+    const token = new URLSearchParams(hash.slice("#/convite?".length)).get("token");
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    return token;
+  }
   const params = new URLSearchParams(window.location.search);
   const token = params.get("invite");
   if (params.has("invite")) {
@@ -1067,7 +1074,7 @@ function isCertificateSalesPath() {
 }
 
 function AppGate() {
-  const { logout } = useAuth();
+  const { logout, user } = useAuth();
   const [inviteToken, setInviteToken] = useState<string | null>(INITIAL_INVITE_TOKEN);
   const [passwordResetToken, setPasswordResetToken] = useState<string | null>(INITIAL_PASSWORD_RESET_TOKEN);
   const [notice, setNotice] = useState<string | null>(null);
@@ -1112,7 +1119,7 @@ function AppGate() {
 
   return (
     <ProtectedRoute fallback={<PublicFlow notice={notice} showLogin={showLogin} />}>
-      <AuthenticatedShell />
+      {user?.role === "commercial_seller" ? <SellerWorkspace /> : <AuthenticatedShell />}
     </ProtectedRoute>
   );
 }

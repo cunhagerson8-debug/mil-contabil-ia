@@ -28,6 +28,7 @@ import { useAuth } from "../auth/AuthContext";
 const ALL_ROLES: UserRole[] = ["platform_admin", "firm_owner", "accountant", "company_manager", "company_user"];
 
 const ROLE_BADGE: Record<UserRole, string> = {
+  commercial_seller: "bg-blue-100 text-blue-800",
   platform_admin:  "bg-violet-50 text-violet-700 border-violet-200",
   firm_owner:      "bg-blue-50 text-blue-700 border-blue-200",
   accountant:      "bg-teal-50 text-teal-700 border-teal-200",

@@ -172,7 +172,7 @@ export interface TaxObligationCreateInput {
 export type TaxObligationUpdateInput = Partial<TaxObligationCreateInput> & { status?: ObligationStatus };
 
 // -----------------------------------------------------------------------------
-export type UserRole = "platform_admin" | "firm_owner" | "accountant" | "company_manager" | "company_user";
+export type UserRole = "platform_admin" | "firm_owner" | "accountant" | "company_manager" | "company_user" | "commercial_seller";
 export type UserStatus = "active" | "invited" | "suspended" | "deactivated";
 
 export interface AuthUserDto {

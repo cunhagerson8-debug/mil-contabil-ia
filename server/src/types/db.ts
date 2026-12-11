@@ -158,7 +158,7 @@ export interface TaxObligationRow {
 }
 
 // -----------------------------------------------------------------------------
-export type UserRoleDb = "platform_admin" | "firm_owner" | "accountant" | "company_manager" | "company_user";
+export type UserRoleDb = "platform_admin" | "firm_owner" | "accountant" | "company_manager" | "company_user" | "commercial_seller";
 export type UserStatusDb = "active" | "invited" | "suspended" | "deactivated";
 
 export interface UserRow {

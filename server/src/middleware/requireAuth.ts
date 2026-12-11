@@ -8,7 +8,7 @@
 // =============================================================================
 import { Request, Response, NextFunction } from "express";
 import { authService } from "../services/auth.service.js";
-import { UnauthorizedError } from "../utils/errors.js";
+import { ForbiddenError, UnauthorizedError } from "../utils/errors.js";
 import { TenantContext } from "../db/withTenantContext.js";
 
 declare global {
@@ -21,6 +21,14 @@ declare global {
 }
 
 export function requireAuth(req: Request, _res: Response, next: NextFunction): void {
+  authenticate(req, next, false);
+}
+
+export function requireCommercialAuth(req: Request, _res: Response, next: NextFunction): void {
+  authenticate(req, next, true);
+}
+
+function authenticate(req: Request, next: NextFunction, allowCommercial: boolean): void {
   const header = req.headers.authorization;
   if (!header || !header.startsWith("Bearer ")) {
     next(new UnauthorizedError("Token de autenticação ausente."));
@@ -39,6 +47,11 @@ export function requireAuth(req: Request, _res: Response, next: NextFunction): v
   void authService.getUserById(payload.sub, payload.firmId, payload.role, payload.sessionVersion).then((user) => {
     if (!user || user.status !== "active") {
       next(new UnauthorizedError("A sessão não é mais válida."));
+      return;
+    }
+
+    if (user.role === "commercial_seller" && !allowCommercial) {
+      next(new ForbiddenError("Conta restrita à área comercial."));
       return;
     }
 

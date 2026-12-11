@@ -9,7 +9,8 @@ export type UserRole =
   | "firm_owner"
   | "accountant"
   | "company_manager"
-  | "company_user";
+  | "company_user"
+  | "commercial_seller";
 
 export type HrPermission =
   | "employee.read"
@@ -54,6 +55,7 @@ export interface RegisterInput {
 
 export const ROLE_LABELS: Record<UserRole, string> = {
   platform_admin:   "Platform Admin",
+  commercial_seller: "Vendedor comercial",
   firm_owner:       "Dono do Escritório",
   accountant:       "Contador",
   company_manager:  "Gestor da Empresa",
@@ -61,6 +63,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
 };
 
 export const ROLE_DESCRIPTIONS: Record<UserRole, string> = {
+  commercial_seller: "Acesso individual aos leads e vendas da área comercial.",
   platform_admin:  "Acesso global à plataforma MIL Contábil IA — gerencia escritórios, planos e billing agregado.",
   firm_owner:      "Acesso total ao escritório: empresas, clientes, usuários, billing e auditoria.",
   accountant:      "Acesso operacional ao escritório: empresas, clientes, obrigações e notas fiscais.",
