@@ -1,3 +1,31 @@
+export const leadIntentLabels = {
+  certificate_issue: "Certificado digital — emissão",
+  certificate_renewal: "Certificado digital — renovação",
+  subscription: "MIL Contábil IA — assinatura",
+  demo: "Demonstração da plataforma",
+  commercial_contact: "Atendimento comercial",
+  other: "Outros interesses",
+} as const;
+
+export const leadOriginLabels = {
+  institutional_site: "Site institucional",
+  certificates_page: "Página de certificados",
+  mila: "Mila",
+  campaign: "Campanhas",
+  manual: "Cadastro manual",
+  other: "Outros canais",
+} as const;
+
+export const leadProductLabels = { "e-cpf": "e-CPF", "e-cnpj": "e-CNPJ", mil_contabil_ia: "MIL Contábil IA" } as const;
+export type LeadIntent = keyof typeof leadIntentLabels;
+export type LeadOrigin = keyof typeof leadOriginLabels;
+export type LeadProduct = keyof typeof leadProductLabels;
+
+export function leadSiteOrigin(page: "institutional_site" | "certificates_page") {
+  const query = new URLSearchParams(window.location.search);
+  return query.get("utm_campaign")?.trim() ? "campaign" : page;
+}
+
 export interface PublicCommercialLeadInput {
   name: string;
   whatsapp: string;
@@ -6,6 +34,10 @@ export interface PublicCommercialLeadInput {
   voluntaryDetails?: string;
   consent: true;
   website?: string;
+  requestId?: string;
+  intent?: LeadIntent;
+  product?: LeadProduct;
+  origin?: Exclude<LeadOrigin, "manual">;
 }
 
 const API_BASE_URL = (import.meta as any).env?.VITE_API_URL ?? window.location.origin;

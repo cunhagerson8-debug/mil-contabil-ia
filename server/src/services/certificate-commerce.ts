@@ -1,6 +1,8 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { PoolClient } from "pg";
 import { z } from "zod";
+import { insertCommercialLead } from "../repositories/commercialLead.repository.js";
+import { normalizeBrazilianWhatsApp } from "../validators/commercialLead.validators.js";
 import { ConflictError, NotFoundError, ValidationError } from "../utils/errors.js";
 
 export const certificateProduct = z.enum(["e-cpf", "e-cnpj"]);
@@ -11,8 +13,10 @@ export const orderInput = z.object({
   product: certificateProduct,
   origin: z.enum(["mil_contabil_site", "mil_contabil_mila"]),
   partner: partnerCode.optional(),
+  leadOrigin: z.enum(["certificates_page", "mila", "campaign"]).optional(),
   name: z.string().trim().min(2).max(120),
   email: z.email().max(254).toLowerCase(),
+  whatsapp: z.string().trim().max(24).refine(value => normalizeBrazilianWhatsApp(value) !== null).optional(),
   consent: z.literal(true),
 }).strict();
 
@@ -62,6 +66,17 @@ export async function createCertificateOrder(client: PoolClient, input: z.infer<
     `SELECT 1 FROM certificate_sale_orders WHERE customer_id = $1 AND product = $2
      AND issuance_state IN ('awaiting_payment', 'ready', 'reserved')`, [customer.id, input.product],
   );
+  // A repeat purchase request can carry new contact information even while
+  // the existing order is still open. Keep the lead without duplicating the order.
+  if (input.whatsapp) {
+    await insertCommercialLead(client, {
+      name: input.name, whatsappE164: normalizeBrazilianWhatsApp(input.whatsapp)!,
+      email: input.email, serviceInterest: "undecided", voluntaryDetails: null,
+      consentVersion: "certificate-order-v2", intent: "certificate_issue", product: input.product,
+      origin: input.origin === "mil_contabil_mila" ? "mila" : input.leadOrigin === "campaign" ? "campaign" : "certificates_page",
+      requestId: input.requestId,
+    });
+  }
   if (rowCount) return { accepted: true };
   const { rows: [order] } = await client.query(
     `INSERT INTO certificate_sale_orders

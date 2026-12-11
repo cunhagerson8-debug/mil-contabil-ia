@@ -1,5 +1,6 @@
 import { BadgeCheck, FileCheck2, Headset, RefreshCw } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
+import { leadSiteOrigin } from "../../services/publicCommercialLeadApi";
 import type { MilaCertificateProduct } from "../../services/publicMilaApi";
 
 export type CertificateProduct = "e-cpf" | "e-cnpj";
@@ -22,7 +23,7 @@ export function formatCertificatePrice(cents: number) {
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(cents / 100);
 }
 
-export type CertificateContactIntent = "renewal" | "consultation";
+export type CertificateContactIntent = "issue" | "renewal" | "consultation";
 export type CertificateOrigin = "mil_contabil_site" | "mil_contabil_mila";
 const apiBase = import.meta.env.VITE_API_URL ?? window.location.origin;
 
@@ -54,6 +55,7 @@ export function CertificateOrderForm({ initialProduct, origin, price }: {
         method: "POST", credentials: "omit", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...attempt.current, product, origin, name: data.get("name"), email: data.get("email"),
+          whatsapp: data.get("whatsapp"), leadOrigin: origin === "mil_contabil_site" ? leadSiteOrigin("certificates_page") : "mila",
           partner: partner.trim() || undefined, consent: data.get("consent") === "on",
         }),
       });
@@ -72,6 +74,7 @@ export function CertificateOrderForm({ initialProduct, origin, price }: {
     <form onSubmit={submit} className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 text-slate-900">
       <p className="font-bold">{product === "e-cpf" ? "e-CPF" : "e-CNPJ"} · {price === undefined ? "Preço indisponível" : formatCertificatePrice(price)}</p>
       <label className="grid gap-1">Nome <input className="rounded border p-2" name="name" autoComplete="name" required minLength={2} maxLength={120} /></label>
+      <label className="grid gap-1">WhatsApp <input className="rounded border p-2" name="whatsapp" type="tel" autoComplete="tel" required minLength={10} maxLength={24} /></label>
       <label className="grid gap-1">E-mail <input className="rounded border p-2" name="email" type="email" autoComplete="email" required maxLength={254} /></label>
       <label className="grid gap-1">Código do parceiro (opcional)
         <input className="rounded border p-2" value={partner} onChange={event => setPartner(event.target.value)} maxLength={40} />
@@ -109,7 +112,7 @@ export function CertificateHighlight() {
 }
 
 export default function CertificateSales({ onContact, onContract, milaLoading, catalog }: {
-  onContact: (intent: CertificateContactIntent) => void;
+  onContact: (intent: CertificateContactIntent, product?: CertificateProduct) => void;
   onContract: (productLabel: MilaCertificateProduct) => void;
   milaLoading: boolean;
   catalog: CertificateCatalog | null;
@@ -167,6 +170,11 @@ export default function CertificateSales({ onContact, onContract, milaLoading, c
                   }}
                 >
                   Solicitar certificado
+                </button>
+                <button type="button" aria-haspopup="dialog" aria-label={"Registrar interesse em " + item.label}
+                  onClick={() => onContact("issue", item.code)}
+                  className="mt-2 min-h-11 w-full rounded-lg px-3 text-sm font-semibold text-blue-100 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-300">
+                  Registrar interesse
                 </button>
               </div>
             ))}

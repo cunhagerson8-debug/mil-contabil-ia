@@ -1,12 +1,13 @@
 import { aiContextRepository } from "../repositories/ai-context.repository.js";
-import { commercialLeadRepository, type PublicCommercialLeadRowInput } from "../repositories/commercialLead.repository.js";
-import { withPlatformContext, withPlatformReadOnlyContext, type TenantContext } from "../db/withTenantContext.js";
+import { commercialLeadRepository, insertCommercialLead, type PublicCommercialLeadRowInput } from "../repositories/commercialLead.repository.js";
+import { withPlatformContext, withPlatformReadOnlyContext, withTenantContext, type TenantContext } from "../db/withTenantContext.js";
 import type { CommercialLeadDto, CommercialLeadStatus } from "../types/dto.js";
 import type { CommercialLeadRow } from "../types/db.js";
 import {
   normalizeBrazilianWhatsApp,
   publicCommercialLeadSchema,
   type CommercialLeadListQuery,
+  type PublicCommercialLeadInput,
 } from "../validators/commercialLead.validators.js";
 import { ForbiddenError, NotFoundError, ServiceUnavailableError, ValidationError } from "../utils/errors.js";
 
@@ -41,10 +42,55 @@ function toDto(row: CommercialLeadRow): CommercialLeadDto {
     consentedAt: row.consented_at,
     consentVersion: row.consent_version,
     status: row.status,
+    intent: row.intent,
+    product: row.product,
+    origin: row.origin,
+    sellerId: row.seller_id,
     lastContactedAt: row.last_contacted_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+function toInput(input: PublicCommercialLeadInput): PublicCommercialLeadRowInput {
+  const whatsappE164 = normalizeBrazilianWhatsApp(input.whatsapp);
+  if (!whatsappE164) throw new ValidationError("Informe um WhatsApp válido.");
+  const subscription = input.serviceInterest === "software_subscription" || input.serviceInterest === "both";
+  const intent = input.intent ?? (subscription ? "subscription" : "other");
+  return {
+    name: input.name, whatsappE164, email: input.email?.toLowerCase() || null,
+    serviceInterest: input.serviceInterest, voluntaryDetails: input.voluntaryDetails || null,
+    consentVersion: CONSENT_VERSION, intent, origin: input.origin ?? "other",
+    product: input.product ?? (intent === "subscription" || intent === "demo" ? "mil_contabil_ia" : null),
+    requestId: input.requestId,
+  };
+}
+
+async function withVerifiedAdmin<T>(
+  ctx: TenantContext,
+  fn: (client: import("pg").PoolClient) => Promise<T>,
+  readOnly = false,
+): Promise<T> {
+  assertPlatformAdmin(ctx);
+  const transaction = readOnly ? withPlatformReadOnlyContext : withPlatformContext;
+  return transaction(async client => {
+    if (!(await aiContextRepository.assertPlatformAdmin(client, ctx.userId))) {
+      throw new ForbiddenError("Usuário não autorizado como platform_admin.");
+    }
+    return fn(client);
+  });
+}
+
+async function withVerifiedSeller<T>(ctx: TenantContext, fn: (client: import("pg").PoolClient, firmId: string) => Promise<T>) {
+  if (!ctx.firmId || (ctx.role !== "accountant" && ctx.role !== "firm_owner")) {
+    throw new ForbiddenError("Acesso restrito a vendedores cadastrados.");
+  }
+  const firmId = ctx.firmId;
+  return withTenantContext(ctx, async client => {
+    const seller = await client.query("SELECT 1 FROM commercial_lead_sellers WHERE user_id = $1 AND firm_id = $2", [ctx.userId, firmId]);
+    if (!seller.rowCount) throw new ForbiddenError("Acesso restrito a vendedores cadastrados.");
+    return fn(client, firmId);
+  });
 }
 
 export function createPublicCommercialLeadService(repository: PublicLeadRepository) {
@@ -53,18 +99,8 @@ export function createPublicCommercialLeadService(repository: PublicLeadReposito
       const validated = publicCommercialLeadSchema.parse(input);
       if (validated.website) return { accepted: true };
 
-      const whatsappE164 = normalizeBrazilianWhatsApp(validated.whatsapp);
-      if (!whatsappE164) throw new ValidationError("Informe um WhatsApp válido.");
-
       try {
-        await repository.insertIfNew({
-          name: validated.name,
-          whatsappE164,
-          email: validated.email || null,
-          serviceInterest: validated.serviceInterest,
-          voluntaryDetails: validated.voluntaryDetails || null,
-          consentVersion: CONSENT_VERSION,
-        });
+        await repository.insertIfNew(toInput(validated));
       } catch (error) {
         console.error("[commercial-leads] submission failed", { code: safeDatabaseCode(error) });
         throw new ServiceUnavailableError(
@@ -80,43 +116,102 @@ export function createPublicCommercialLeadService(repository: PublicLeadReposito
 export const publicCommercialLeadService = createPublicCommercialLeadService(commercialLeadRepository);
 
 export const commercialLeadService = {
-  async listForPlatformAdmin(
-    ctx: TenantContext,
-    query: CommercialLeadListQuery,
-  ): Promise<{ leads: CommercialLeadDto[]; total: number; page: number; limit: number }> {
-    assertPlatformAdmin(ctx);
-    return withPlatformReadOnlyContext(async (client) => {
-      if (!(await aiContextRepository.assertPlatformAdmin(client, ctx.userId))) {
-        throw new ForbiddenError("Usuário não autorizado como platform_admin.");
-      }
+  async listForPlatformAdmin(ctx: TenantContext, query: CommercialLeadListQuery) {
+    return withVerifiedAdmin(ctx, async client => {
       const result = await commercialLeadRepository.list(client, query);
-      return {
-        leads: result.rows.map(toDto),
-        total: result.total,
-        page: query.page,
-        limit: query.limit,
-      };
+      return { leads: result.rows.map(toDto), total: result.total, page: query.page, limit: query.limit };
+    }, true);
+  },
+
+  async listForSeller(ctx: TenantContext, query: CommercialLeadListQuery) {
+    return withVerifiedSeller(ctx, async client => {
+      const result = await commercialLeadRepository.list(client, { ...query, seller: ctx.userId });
+      return { leads: result.rows.map(toDto), total: result.total, page: query.page, limit: query.limit };
     });
   },
 
-  async updateStatus(
-    ctx: TenantContext,
-    id: string,
-    status: CommercialLeadStatus,
-  ): Promise<CommercialLeadDto> {
-    assertPlatformAdmin(ctx);
-    return withPlatformContext(async (client) => {
-      if (!(await aiContextRepository.assertPlatformAdmin(client, ctx.userId))) {
-        throw new ForbiddenError("Usuário não autorizado como platform_admin.");
-      }
-      const row = await commercialLeadRepository.updateStatus(
-        client,
-        id,
-        status,
-        ctx.userId,
-      );
+  async createManual(ctx: TenantContext, raw: unknown, admin: boolean) {
+    const input = toInput(publicCommercialLeadSchema.parse(raw));
+    input.origin = "manual";
+    if (admin) await withVerifiedAdmin(ctx, client => insertCommercialLead(client, input));
+    else await withVerifiedSeller(ctx, (client, firmId) => insertCommercialLead(client, input, { userId: ctx.userId, firmId }));
+    return { accepted: true };
+  },
+
+  async updateStatus(ctx: TenantContext, id: string, status: CommercialLeadStatus) {
+    return withVerifiedAdmin(ctx, async client => {
+      const row = await commercialLeadRepository.updateStatus(client, id, status, ctx.userId);
       if (!row) throw new NotFoundError("Solicitação comercial", id);
       return toDto(row);
+    });
+  },
+
+  async sellers(ctx: TenantContext) {
+    return withVerifiedAdmin(ctx, async client => {
+      const result = await client.query(
+        `SELECT s.user_id AS id, u.full_name AS name
+          FROM commercial_lead_sellers s JOIN users u ON u.id = s.user_id AND u.firm_id = s.firm_id
+          WHERE s.active AND u.status = 'active' AND u.role IN ('firm_owner', 'accountant')
+          ORDER BY u.full_name, s.user_id`,
+      );
+      return { sellers: result.rows };
+    }, true);
+  },
+
+  async registerSeller(ctx: TenantContext, sellerId: string) {
+    return withVerifiedAdmin(ctx, async client => {
+      const result = await client.query(
+        `INSERT INTO commercial_lead_sellers(user_id, firm_id)
+          SELECT id, firm_id FROM users WHERE id = $1 AND firm_id IS NOT NULL
+          AND status = 'active' AND role IN ('firm_owner', 'accountant')
+          ON CONFLICT (user_id) DO UPDATE SET firm_id = EXCLUDED.firm_id, active = true`,
+        [sellerId],
+      );
+      if (!result.rowCount) throw new ValidationError("Selecione um usuário ativo de escritório.");
+    });
+  },
+
+  async assign(ctx: TenantContext, id: string, sellerId: string | null) {
+    return withVerifiedAdmin(ctx, async client => {
+      const seller = sellerId ? (await client.query(
+        `SELECT s.firm_id FROM commercial_lead_sellers s
+          JOIN users u ON u.id = s.user_id AND u.firm_id = s.firm_id
+          WHERE s.user_id = $1 AND s.active AND u.status = 'active' AND u.role IN ('firm_owner', 'accountant')
+          FOR SHARE OF s, u`, [sellerId],
+      )).rows[0] : null;
+      if (sellerId && !seller) throw new ValidationError("Vendedor indisponível.");
+      const { rows } = await client.query<CommercialLeadRow>(
+        `UPDATE commercial_leads SET seller_id = $2, seller_firm_id = $3, updated_by = $4, updated_at = now()
+          WHERE id = $1 RETURNING *`, [id, sellerId, seller?.firm_id ?? null, ctx.userId],
+      );
+      if (!rows[0]) throw new NotFoundError("Solicitação comercial", id);
+      return toDto(rows[0]);
+    });
+  },
+
+  async history(ctx: TenantContext, id: string) {
+    return withVerifiedAdmin(ctx, async client => {
+      const result = await client.query(
+        `SELECT e.id, e.kind, e.previous_value AS "previousValue", e.next_value AS "nextValue",
+          e.note, e.created_at AS "createdAt", u.full_name AS "actorName"
+          FROM commercial_lead_events e LEFT JOIN users u ON u.id = e.actor_id
+          WHERE e.lead_id = $1 ORDER BY e.created_at DESC, e.id DESC LIMIT 100`, [id],
+      );
+      return { events: result.rows };
+    }, true);
+  },
+
+  async recordContact(ctx: TenantContext, id: string, note: string) {
+    return withVerifiedAdmin(ctx, async client => {
+      const updated = await client.query(
+        "UPDATE commercial_leads SET last_contacted_at = now(), updated_at = now(), updated_by = $2 WHERE id = $1",
+        [id, ctx.userId],
+      );
+      if (!updated.rowCount) throw new NotFoundError("Solicitação comercial", id);
+      await client.query(
+        "INSERT INTO commercial_lead_events(lead_id, actor_id, kind, note) VALUES ($1, $2, 'contact', $3)",
+        [id, ctx.userId, note],
+      );
     });
   },
 };

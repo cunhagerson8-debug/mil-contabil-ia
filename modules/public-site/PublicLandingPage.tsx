@@ -24,9 +24,9 @@ import {
   Zap,
 } from "lucide-react";
 import { MILA_MAX_MESSAGE_LENGTH, sendMilaMessage as requestMilaResponse, type MilaCertificateProduct } from "../../services/publicMilaApi";
-import { submitPublicCommercialLead } from "../../services/publicCommercialLeadApi";
+import { leadSiteOrigin, submitPublicCommercialLead } from "../../services/publicCommercialLeadApi";
 import MilaLeadCapture from "./MilaLeadCapture";
-import CertificateSales, { CertificateHighlight, CertificateOrderForm, certificateSalesPath, formatCertificatePrice, loadCertificateCatalog, type CertificateCatalog, type CertificateContactIntent, type CertificateOrigin } from "./CertificateSales";
+import CertificateSales, { CertificateHighlight, CertificateOrderForm, certificateSalesPath, formatCertificatePrice, loadCertificateCatalog, type CertificateCatalog, type CertificateContactIntent, type CertificateOrigin, type CertificateProduct } from "./CertificateSales";
 
 interface PublicLandingPageProps {
   onLogin: () => void;
@@ -251,6 +251,7 @@ export default function PublicLandingPage({
   const [menuOpen, setMenuOpen] = useState(false);
   const [milaOpen, setMilaOpen] = useState(false);
   const [certificateIntent, setCertificateIntent] = useState<CertificateContactIntent>();
+  const [certificateContactProduct, setCertificateContactProduct] = useState<CertificateProduct>();
   const milaDialogRef = useRef<HTMLDialogElement>(null);
   const [milaMessages, setMilaMessages] = useState<MilaChatMessage[]>([]);
   const [milaInput, setMilaInput] = useState("");
@@ -281,10 +282,13 @@ export default function PublicLandingPage({
   const demoLeadDetails = buildDemoLeadDetails(demoLeadForm.company, demoLeadForm.message);
   const demoLeadDetailsLength = demoLeadDetails?.length ?? 0;
 
+  const demoRequestId = useRef<string | null>(null);
+
   function updateDemoLeadForm<K extends keyof DemoLeadForm>(
     key: K,
     value: DemoLeadForm[K],
   ) {
+    demoRequestId.current = null;
     setDemoLeadForm((current) => ({ ...current, [key]: value }));
     setDemoLeadError(null);
   }
@@ -358,7 +362,8 @@ export default function PublicLandingPage({
     setMilaOpen(false);
   }
 
-  function startCertificateContact(intent: CertificateContactIntent) {
+  function startCertificateContact(intent: CertificateContactIntent, product?: CertificateProduct) {
+    setCertificateContactProduct(product);
     setCertificateIntent(intent);
     setMilaCertificateProduct(undefined);
     setMilaInput("");
@@ -420,6 +425,10 @@ export default function PublicLandingPage({
     setDemoLeadError(null);
     try {
       await submitPublicCommercialLead({
+        requestId: demoRequestId.current ??= crypto.randomUUID(),
+        origin: leadSiteOrigin("institutional_site"),
+        intent: "demo",
+        product: "mil_contabil_ia",
         name: demoLeadForm.name.trim(),
         whatsapp: demoLeadForm.whatsapp.trim(),
         email: demoLeadForm.email.trim() || undefined,
@@ -1231,7 +1240,7 @@ export default function PublicLandingPage({
             {milaLeadCaptureOpen && (
               milaCertificateProduct
                 ? <CertificateOrderForm key={milaCertificateProduct} initialProduct={certificateCode} origin={certificateOrigin} price={certificatePrice} />
-                : <MilaLeadCapture key={certificateIntent} certificateIntent={certificateIntent} onClose={() => setMilaLeadCaptureOpen(false)} />
+                : <MilaLeadCapture key={certificateIntent} certificateIntent={certificateIntent} initialProduct={certificateContactProduct} onClose={() => setMilaLeadCaptureOpen(false)} />
             )}
             {!certificatesPage && (
               <a href={certificateSalesPath} className="font-semibold text-blue-800 underline">

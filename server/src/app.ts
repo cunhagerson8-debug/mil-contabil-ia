@@ -24,7 +24,7 @@ import { aiChatRouter } from "./routes/ai-chat.routes.js";
 import { adminFirmsRouter } from "./routes/admin-firms.routes.js";
 import { milaRouter } from "./routes/mila.routes.js";
 import { publicCommercialLeadRouter } from "./routes/publicCommercialLead.routes.js";
-import { adminCommercialLeadRouter } from "./routes/adminCommercialLead.routes.js";
+import { adminCommercialLeadRouter, sellerCommercialLeadRouter } from "./routes/adminCommercialLead.routes.js";
 import { adminCertificateSales, certificateSalesWebhook, partnerCertificateSales, publicCertificateSales } from "./routes/certificate-commerce.routes.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -59,6 +59,7 @@ export function createApp(): Application {
   app.use("/api/public/mila", milaRouter);
   app.use("/api/public/mila/leads", publicCommercialLeadRouter);
   app.use("/api/admin/commercial-leads", adminCommercialLeadRouter);
+  app.use("/api/seller/commercial-leads", sellerCommercialLeadRouter);
   app.use("/api/public/certificate-sales", publicCertificateSales);
   app.use("/api/admin/certificate-sales", adminCertificateSales);
   app.use("/api/partner/certificate-sales", partnerCertificateSales);

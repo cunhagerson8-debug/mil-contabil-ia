@@ -1,3 +1,4 @@
+import type { LeadIntent, LeadOrigin, LeadProduct } from "../validators/commercialLead.validators.js";
 // =============================================================================
 // Tipos que espelham as linhas EXATAS retornadas pelo Postgres (snake_case,
 // nomes e tipos de coluna idênticos às migrations). Não confundir com os
@@ -105,7 +106,7 @@ export interface ClientHistoryRow {
   data: string;
 }
 
-export type CommercialLeadStatusDb = "new" | "contacting" | "qualified" | "converted" | "closed";
+export type CommercialLeadStatusDb = "new" | "waiting" | "contacting" | "qualified" | "negotiating" | "proposal_sent" | "converted" | "closed" | "lost";
 export type CommercialLeadInterestDb = "software_subscription" | "accounting_services" | "both" | "undecided";
 
 export interface CommercialLeadRow {
@@ -119,6 +120,10 @@ export interface CommercialLeadRow {
   consent_version: string;
   status: CommercialLeadStatusDb;
   source: "mila";
+  intent: LeadIntent;
+  origin: LeadOrigin;
+  product: LeadProduct | null;
+  seller_id: string | null;
   last_contacted_at: string | null;
   updated_by: string | null;
   created_at: string;

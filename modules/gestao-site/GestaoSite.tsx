@@ -36,6 +36,7 @@ const fieldClass =
 export default function GestaoSite() {
   const { hasRole } = useAuth();
   const [activeTab, setActiveTab] = useState<SiteTab>("videos");
+  const isCommercial = activeTab === "requests" || activeTab === "certificates";
 
   if (!hasRole("platform_admin")) {
     return (
@@ -57,17 +58,17 @@ export default function GestaoSite() {
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-xs font-extrabold uppercase tracking-[0.18em] text-blue-700">
-              Conteúdo institucional
+              {isCommercial ? "Atendimento comercial" : "Conteúdo institucional"}
             </p>
-            <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-blue-800">
+            {!isCommercial && <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-blue-800">
               Interface local
-            </span>
+            </span>}
           </div>
           <h1 className="mt-2 text-2xl font-black tracking-tight text-slate-900 sm:text-3xl">
             Gestão do Site
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">
-            Organize conteúdos da página pública. Nesta etapa, os controles são apenas demonstrativos.
+            {isCommercial ? "Acompanhe solicitações e pedidos do site público." : "Organize conteúdos da página pública. Nesta etapa, os controles são apenas demonstrativos."}
           </p>
         </div>
         <div className="inline-flex items-center gap-2 self-start rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-900 sm:self-auto">
@@ -76,7 +77,7 @@ export default function GestaoSite() {
         </div>
       </header>
 
-      <div
+      {!isCommercial && <div
         role="status"
         className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4"
       >
@@ -90,7 +91,7 @@ export default function GestaoSite() {
             feita em uma etapa posterior, com autorização e controles de segurança próprios.
           </p>
         </div>
-      </div>
+      </div>}
 
       <div className="rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div

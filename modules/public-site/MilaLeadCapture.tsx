@@ -1,8 +1,8 @@
-import type { CertificateContactIntent } from "./CertificateSales";
-import { useState } from "react";
+import type { CertificateContactIntent, CertificateProduct } from "./CertificateSales";
+import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { CheckCircle2, Loader2, X } from "lucide-react";
-import { submitPublicCommercialLead } from "../../services/publicCommercialLeadApi";
+import { leadSiteOrigin, submitPublicCommercialLead } from "../../services/publicCommercialLeadApi";
 import type { MilaCertificateProduct } from "../../services/publicMilaApi";
 
 type CommercialLeadInterest = "software_subscription" | "accounting_services" | "both" | "undecided";
@@ -34,16 +34,20 @@ const initialForm: LeadFormState = {
   website: "",
 };
 
-export default function MilaLeadCapture({ onClose, certificateProduct, certificateIntent }: {
+export default function MilaLeadCapture({ onClose, certificateProduct, certificateIntent, initialProduct }: {
   onClose: () => void;
   certificateProduct?: MilaCertificateProduct;
   certificateIntent?: CertificateContactIntent;
+  initialProduct?: CertificateProduct;
 }) {
+  const requestId = useRef<string | null>(null);
+  const [product, setProduct] = useState<CertificateProduct | "">(initialProduct ?? "");
   const [form, setForm] = useState(initialForm);
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const productDetails = certificateIntent === "renewal" ? "Solicitação de renovação de certificado digital."
+    : certificateIntent === "issue" ? "Interesse em emissão de certificado digital."
     : certificateIntent === "consultation" ? "Solicitação de contato sobre certificado digital."
     : certificateProduct ? `Interesse em certificado digital ${certificateProduct}.` : "";
   const detailsMaxLength = productDetails ? 500 - productDetails.length - 1 : 500;
@@ -52,6 +56,7 @@ export default function MilaLeadCapture({ onClose, certificateProduct, certifica
     key: K,
     value: LeadFormState[K],
   ) {
+    requestId.current = null;
     setForm((current) => ({ ...current, [key]: value }));
   }
 
@@ -64,6 +69,14 @@ export default function MilaLeadCapture({ onClose, certificateProduct, certifica
     setError(null);
     try {
       await submitPublicCommercialLead({
+        requestId: requestId.current ??= crypto.randomUUID(),
+        origin: certificateIntent ? leadSiteOrigin("certificates_page") : "mila",
+        intent: certificateIntent === "issue" || certificateProduct ? "certificate_issue"
+          : certificateIntent === "renewal" ? "certificate_renewal"
+          : certificateIntent === "consultation" ? "commercial_contact"
+          : form.serviceInterest === "software_subscription" || form.serviceInterest === "both" ? "subscription"
+          : form.serviceInterest === "accounting_services" ? "commercial_contact" : "other",
+        product: product || (certificateProduct === "e-CPF" ? "e-cpf" : certificateProduct ? "e-cnpj" : undefined),
         name: form.name,
         whatsapp: form.whatsapp,
         email: form.email || undefined,
@@ -196,6 +209,18 @@ export default function MilaLeadCapture({ onClose, certificateProduct, certifica
             {interestOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
         </label>}
+
+        {certificateIntent && (
+          <label className="block text-xs font-bold text-slate-700">
+            Tipo de certificado
+            <select className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm" value={product}
+              onChange={event => { requestId.current = null; setProduct(event.target.value as typeof product); }}>
+              <option value="">Ainda não definido</option>
+              <option value="e-cpf">e-CPF</option>
+              <option value="e-cnpj">e-CNPJ</option>
+            </select>
+          </label>
+        )}
 
         <label className="block text-xs font-bold text-slate-700">
           Informações adicionais <span className="font-normal text-slate-400">(opcional)</span>

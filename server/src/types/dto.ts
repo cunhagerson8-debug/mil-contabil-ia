@@ -1,3 +1,4 @@
+import type { LeadIntent, LeadOrigin, LeadProduct } from "../validators/commercialLead.validators.js";
 // =============================================================================
 // DTOs de API — formato EXATO que o frontend já espera (camelCase, enums em
 // PT-BR como nos arquivos modules/*/types.ts). Mantidos como cópia
@@ -100,7 +101,7 @@ export interface ClientDto {
   historico: ClientHistoryEntryDto[];
 }
 
-export type CommercialLeadStatus = "new" | "contacting" | "qualified" | "converted" | "closed";
+export type CommercialLeadStatus = "new" | "waiting" | "contacting" | "qualified" | "negotiating" | "proposal_sent" | "converted" | "closed" | "lost";
 export type CommercialLeadInterest = "software_subscription" | "accounting_services" | "both" | "undecided";
 
 export interface CommercialLeadDto {
@@ -113,6 +114,10 @@ export interface CommercialLeadDto {
   consentedAt: string;
   consentVersion: string;
   status: CommercialLeadStatus;
+  intent: LeadIntent;
+  origin: LeadOrigin;
+  product: LeadProduct | null;
+  sellerId: string | null;
   lastContactedAt: string | null;
   createdAt: string;
   updatedAt: string;
