@@ -1,3 +1,4 @@
+import { AdminCommercialCentral } from "../comercial/CommercialCentralPanels";
 import CommercialSellersPanel from "../comercial/CommercialSellersPanel";
 import { useState } from "react";
 import type { ReactNode } from "react";
@@ -22,13 +23,14 @@ import { useAuth } from "../auth/AuthContext";
 import CommercialLeadsPanel from "./CommercialLeadsPanel";
 import CertificateSalesPanel from "./CertificateSalesPanel";
 
-type SiteTab = "videos" | "partners" | "news" | "requests" | "certificates" | "sellers";
+type SiteTab = "videos" | "partners" | "news" | "requests" | "certificates" | "sellers" | "central";
 
 const tabs: Array<{ id: SiteTab; label: string; icon: typeof Video }> = [
   { id: "videos", label: "Vídeos", icon: Video },
   { id: "partners", label: "Parceiros", icon: Handshake },
   { id: "news", label: "Notícias", icon: FileText },
   { id: "requests", label: "Solicitações comerciais", icon: Inbox },
+  { id: "central", label: "Central Comercial", icon: Inbox },
   { id: "sellers", label: "Vendedores", icon: Users },
   { id: "certificates", label: "Certificados digitais", icon: BadgeCheck },
 ];
@@ -39,7 +41,7 @@ const fieldClass =
 export default function GestaoSite() {
   const { hasRole } = useAuth();
   const [activeTab, setActiveTab] = useState<SiteTab>("videos");
-  const isCommercial = activeTab === "requests" || activeTab === "certificates" || activeTab === "sellers";
+  const isCommercial = activeTab === "requests" || activeTab === "certificates" || activeTab === "sellers" || activeTab === "central";
 
   if (!hasRole("platform_admin")) {
     return (
@@ -137,6 +139,7 @@ export default function GestaoSite() {
           {activeTab === "partners" && <PartnersPanel />}
           {activeTab === "news" && <NewsPanel />}
           {activeTab === "requests" && <RequestsPanel />}
+          {activeTab === "central" && <AdminCommercialCentral />}
           {activeTab === "sellers" && <CommercialSellersPanel />}
           {activeTab === "certificates" && <CertificateSalesPanel />}
         </div>

@@ -1,3 +1,5 @@
+import { apiRequest } from "../../services/apiClient";
+import { SellerCommercialCentral } from "./CommercialCentralPanels";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { LogOut, MessageCircle } from "lucide-react";
 import { useAuth } from "../auth/AuthContext";
@@ -20,6 +22,7 @@ export default function SellerWorkspace() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [sales, setSales] = useState(false);
+  const [status, setStatus] = useState<CommercialLead["status"]>();
   const [showForm, setShowForm] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState("");
@@ -39,13 +42,13 @@ export default function SellerWorkspace() {
   useEffect(() => {
     let current = true;
     setLoading(true);
-    sellersApi.leads(page, sales).then(result => {
+    sellersApi.leads(page, sales, status).then(result => {
       if (current) { setLeads(result.leads); setTotal(result.total); }
     }).catch(() => {
       if (current) { setLeads([]); setTotal(0); setError("Não foi possível carregar a carteira."); }
     }).finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [page, sales, refresh]);
+  }, [page, sales, status, refresh]);
 
   async function run(action: () => Promise<void>) {
     if (busy) return;
@@ -70,6 +73,7 @@ export default function SellerWorkspace() {
       requestId.current = null;
       setShowForm(false);
       setSales(false);
+      setStatus(undefined);
       setPage(1);
       setRefresh(value => value + 1);
     });
@@ -86,7 +90,7 @@ export default function SellerWorkspace() {
       <header className="bg-[#0b2340] text-white">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-4 sm:px-8">
           <span className="font-bold">MIL Contábil IA</span>
-          <button type="button" onClick={logout} className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 hover:bg-white/10"><LogOut aria-hidden="true" size={18} /> Sair</button>
+          <button type="button" onClick={() => { void apiRequest("/api/seller/commercial-central/presence", { method: "DELETE" }).catch(() => {}).finally(logout); }} className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 hover:bg-white/10"><LogOut aria-hidden="true" size={18} /> Sair</button>
         </div>
       </header>
       <main className="mx-auto max-w-6xl space-y-5 p-4 sm:p-8">
@@ -115,6 +119,14 @@ export default function SellerWorkspace() {
             <label className="flex items-center gap-2"><input type="checkbox" required /> Consentimento obtido para o atendimento</label>
             <button className={button} disabled={busy}>Salvar interessado</button>
           </form>}
+          <label className="flex flex-wrap items-center gap-2 text-sm">Etapa da oportunidade
+            <select className={field} value={status ?? ""} disabled={sales} onChange={event => {
+              setStatus((event.target.value || undefined) as CommercialLead["status"] | undefined); setPage(1); setDetail(undefined);
+            }}>
+              <option value="">Todas</option>
+              {Object.entries(statusLabels).map(([value,label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={sales} onChange={event => { setSales(event.target.checked); setPage(1); setDetail(undefined); }} /> Somente vendas concluídas</label>
           {loading ? <p role="status">Carregando carteira…</p> : !leads.length ? <p>Nenhum registro encontrado.</p> :
             <ul className="grid gap-3 md:grid-cols-2">{leads.map(lead => <li key={lead.id} className="space-y-1 rounded-lg border p-3">
@@ -143,6 +155,7 @@ export default function SellerWorkspace() {
           </form>
           {detail.history.length ? <ul className="space-y-2 text-sm">{detail.history.map(entry => <li key={entry.id}><time dateTime={entry.createdAt}>{new Date(entry.createdAt).toLocaleString("pt-BR")}</time> · {entry.note}</li>)}</ul> : <p className="text-sm text-slate-600">Nenhum contato registrado.</p>}
         </section>}
+        <SellerCommercialCentral />
       </main>
     </div>
   );

@@ -57,6 +57,7 @@ function authenticate(req: Request, next: NextFunction, allowCommercial: boolean
 
     req.tenantContext = {
       userId: user.id,
+      ...(user.role === "commercial_seller" ? { sessionId: payload.sessionId, sessionVersion: payload.sessionVersion } : {}),
       firmId: user.firmId,
       role: user.role,
       hrPermissions: user.hrPermissions,

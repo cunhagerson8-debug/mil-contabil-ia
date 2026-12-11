@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 // =============================================================================
 // Service: Auth
 // -----------------------------------------------------------------------------
@@ -23,6 +24,7 @@ interface JwtPayload {
   firmId: string | null;
   role: UserRoleDb;
   sessionVersion: number;
+  sessionId?: string;
 }
 
 const USER_ROLES = new Set<UserRoleDb>([
@@ -67,6 +69,7 @@ export const authService = {
       firmId: user.firm_id,
       role: user.role,
       sessionVersion: user.session_version,
+      sessionId: user.role === "commercial_seller" ? randomUUID() : undefined,
     });
     const expiresAt = new Date(Date.now() + parseExpiryMs(env.jwtExpiresIn)).toISOString();
 
@@ -198,6 +201,7 @@ export const authService = {
       sub: payload.sub,
       firmId: payload.firmId as string | null,
       role: payload.role as UserRoleDb,
+      sessionId: typeof payload.sessionId === "string" && UUID_PATTERN.test(payload.sessionId) ? payload.sessionId : undefined,
       sessionVersion: typeof payload.sessionVersion === "number" ? payload.sessionVersion : 0,
     };
   },

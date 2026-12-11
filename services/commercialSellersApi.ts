@@ -41,8 +41,8 @@ export const sellersApi = {
     portfolio: Pick<CommercialLead, "id" | "name" | "whatsapp" | "status" | "intent" | "product">[];
   }>(admin + "/" + encodeURIComponent(id)),
   profile: () => apiRequest<{ seller: SellerProfile }>("/api/seller/profile"),
-  leads: (page: number, salesOnly: boolean) =>
-    apiRequest<CommercialLeadPage>(leads, { query: { page: String(page), status: salesOnly ? "converted" : undefined } }),
+  leads: (page: number, salesOnly: boolean, status?: CommercialLead["status"]) =>
+    apiRequest<CommercialLeadPage>(leads, { query: { page: String(page), status: salesOnly ? "converted" : status } }),
   createLead: (input: PublicCommercialLeadInput) => apiRequest<{ accepted: true }>(leads, { method: "POST", body: input }),
   contacts: (id: string) => apiRequest<{ contacts: { id: string; note: string; createdAt: string }[] }>(leads + "/" + encodeURIComponent(id) + "/contacts"),
   contact: (id: string, note: string) => apiRequest<void>(leads + "/" + encodeURIComponent(id) + "/contacts", { method: "POST", body: { note } }),

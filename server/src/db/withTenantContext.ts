@@ -23,6 +23,8 @@ import type { HrCompanyPermissionGrant } from "../types/hr-permissions.js";
 
 export interface TenantContext {
   userId: string;
+  sessionId?: string;
+  sessionVersion?: number;
   firmId: string | null;   // null para platform_admin
   role: string;
   hrPermissions?: HrCompanyPermissionGrant[];
