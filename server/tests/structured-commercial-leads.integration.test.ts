@@ -27,6 +27,7 @@ test("structured leads: intake, retries, assignment, reopening, history and sell
   process.env.ADMIN_DATABASE_URL = "postgresql://mil_platform_login@" + target;
   process.env.JWT_SECRET = "structured-leads-fixture-jwt-secret";
   process.env.GEMINI_API_KEY = "unused";
+  process.env.CERTIFICATE_SALES_ENABLED = "true";
   process.env.NODE_ENV = "production";
   const { createApp } = await import("../src/app.js");
   const { commercialLeadRateLimit } = await import("../src/middleware/commercialLeadRateLimit.js");

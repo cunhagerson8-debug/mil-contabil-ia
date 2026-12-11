@@ -60,6 +60,13 @@ test("commercial routes expose the catalog and orders with production sandbox pr
 
   const sales = base + "/api/public/certificate-sales";
   const admin = base + "/api/admin/certificate-sales";
+  delete process.env.CERTIFICATE_SALES_ENABLED;
+  const unapproved = await fetch(sales + "/catalog");
+  assert.equal(unapproved.status, 200);
+  assert.deepEqual(await unapproved.json(), { products: catalog.map(({ code }) => ({ code, price_cents: null })) });
+  assert.equal((await fetch(sales + "/orders", { method: "POST" })).status, 503);
+  assert.equal(requests.length, 0);
+  process.env.CERTIFICATE_SALES_ENABLED = "true";
   const response = await fetch(sales + "/catalog");
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { products: catalog });

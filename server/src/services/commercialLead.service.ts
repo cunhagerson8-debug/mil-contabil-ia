@@ -1,5 +1,6 @@
 import { aiContextRepository } from "../repositories/ai-context.repository.js";
-import { commercialLeadRepository, insertCommercialLead, type PublicCommercialLeadRowInput } from "../repositories/commercialLead.repository.js";
+import { commercialLeadRepository } from "../repositories/commercialLead.repository.js";
+import { insertCommercialLead, type PublicCommercialLeadRowInput } from "../repositories/commercialLeadWrite.repository.js";
 import { withPlatformContext, withPlatformReadOnlyContext, withTenantContext, type TenantContext } from "../db/withTenantContext.js";
 import type { CommercialLeadDto, CommercialLeadStatus } from "../types/dto.js";
 import type { CommercialLeadRow } from "../types/db.js";

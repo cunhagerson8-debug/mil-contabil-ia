@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { insertCommercialLead } from "../repositories/commercialLead.repository.js";
+import { insertCommercialLead } from "../repositories/commercialLeadWrite.repository.js";
 import { normalizeBrazilianWhatsApp } from "../validators/commercialLead.validators.js";
 import { ConflictError, NotFoundError, ValidationError } from "../utils/errors.js";
 

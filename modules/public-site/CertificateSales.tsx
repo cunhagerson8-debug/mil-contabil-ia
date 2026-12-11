@@ -157,8 +157,8 @@ export default function CertificateSales({ onContact, onContract, milaLoading, c
                     <span className="mt-2 block text-slate-300">{item.description}</span>
                   </span>
                 </label>
-                <p className="my-5 text-3xl font-black text-amber-300">{catalog?.[item.code] !== undefined ? formatCertificatePrice(catalog[item.code]!) : catalog ? "Preço indisponível" : "Consultando preço…"}</p>
-                <button
+                <p className="my-5 text-3xl font-black text-amber-300">{catalog?.[item.code] !== undefined ? formatCertificatePrice(catalog[item.code]!) : catalog ? "Consulte a equipe" : "Consultando catálogo…"}</p>
+                {catalog?.[item.code] !== undefined && <button
                   type="button"
                   aria-label={`Solicitar certificado ${item.label}`}
                   aria-haspopup="dialog"
@@ -170,7 +170,7 @@ export default function CertificateSales({ onContact, onContract, milaLoading, c
                   }}
                 >
                   Solicitar certificado
-                </button>
+                </button>}
                 <button type="button" aria-haspopup="dialog" aria-label={"Registrar interesse em " + item.label}
                   onClick={() => onContact("issue", item.code)}
                   className="mt-2 min-h-11 w-full rounded-lg px-3 text-sm font-semibold text-blue-100 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-300">

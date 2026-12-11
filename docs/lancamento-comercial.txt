@@ -1,0 +1,32 @@
+MIL CONTÁBIL IA — CANDIDATO COMERCIAL E ROTEIRO DE LANÇAMENTO
+
+Escopo
+O candidato parte do commit aprovado 402af07a8d8cae30119ec742ec8594508b8043d6 e integra a implementação local da Etapa 5. A produção não é alterada por este procedimento de preparação.
+
+Configuração e decisões de ativação
+- API: DATABASE_URL com mil_app_login, ADMIN_DATABASE_URL com mil_platform_login, JWT_SECRET, RLS_CONTEXT_SECRET idêntico ao persistido pela 019 e distinto do JWT_SECRET, GEMINI_API_KEY, NODE_ENV=production e CORS_ORIGIN com a origem pública aprovada.
+- MIGRATIONS_DATABASE_URL pertence ao operador da janela. O runner não usa os logins de execução da API para migrar.
+- Frontend: API_PROXY_TARGET deve apontar para a origem privada do backend. No build, VITE_PUBLIC_COMMERCIAL_WHATSAPP é opcional e recebe somente o número institucional aprovado no formato +55 seguido de DDD e número. Sem valor válido, a interface mantém formulário e Mila e omite o atalho.
+- CERTIFICATE_SALES_ENABLED é uma chave de ativação na API. Enquanto estiver ausente ou diferente de true, o catálogo retorna preços nulos, novas solicitações de compra retornam 503 e a captação por interesse, renovação ou contato segue disponível. Confirmar produtos, preços, disponibilidade, estoque e condições antes de ativar. A1 e A3 continuam sujeitos à consulta.
+- A regra individual para cada produto elegível é configurada pela diretoria com 5000 centavos, sem recorrência, para o ID verificado da vendedora. Nenhuma regra é criada automaticamente para contas reais. Regras de assinatura permanecem inativas. Manter checkout e webhook de sandbox de certificados bloqueados em produção.
+- Usar DISABLE_BACKGROUND_JOBS=true inicialmente, para validar a API antes de liberar workers.
+
+Ordem para uma futura janela autorizada
+1. Reconfirmar schema_migrations, roles, grants, volumes e SHA do alvo com consultas aprovadas. A última auditoria SQL informou 001 a 016. A janela depende de backup atual, criptografado fora do Railway, cofre aprovado e teste de recuperação em PostgreSQL 18.6 preservando roles e ACLs.
+2. Ensaiar a partir de cópia restaurada. Registrar duração de backup, restauração, migrations, validação e recuperação. Preparar acesso de manutenção temporário e a chave de RLS em cofre.
+3. Suspender tráfego de escrita e workers. O backend legado deve sair do tráfego antes da 019, que substitui o contexto de sessão legado.
+4. Se o inventário continuar em 001 a 016, o runner do candidato aplica 017–026 e 037–044 em ordem, 18 arquivos. 027–036 não pertencem a este checkout. Cada migration tem transação própria. O runner não desfaz migrations já confirmadas quando uma etapa posterior falha.
+5. Depois da 019, preparar e auditar os logins. Conferir LOGIN após ativação, NOINHERIT, NOSUPERUSER, NOBYPASSRLS e membership única com SET=true, INHERIT=false e ADMIN=false. A role efetiva mil_platform_admin é NOLOGIN e tem BYPASSRLS. As duas URLs devem apontar ao banco correto com credenciais individuais.
+6. Publicar a API somente com autorização expressa. Verificar health, login de diretoria e vendedor, isolamento negativo, leitura de catálogo e fluxos autenticados. Validar frontend e proxy privado, as duas entradas públicas e a política de preços. Quando autorizado, publicar o frontend, confirmar domínio e TLS e liberar tráfego e workers após os checks.
+7. Se houver erro após a 019, manter a API antiga fora de tráfego. Corrigir no mesmo SHA ou restaurar o backup verificado em instância isolada e redirecionar somente após confirmar compatibilidade. Após novas escritas, reconciliar pedidos e histórico antes de qualquer reversão de banco.
+
+Contrato para a futura integração com Escritório Virtual
+- Tratar IDs UUID de empresas, escritórios, leads, vendedores, equipes, pedidos e vendas como identificadores opacos. Mapear identificadores no consumidor e manter o MIL como fonte dos registros comerciais. E-mail e WhatsApp são dados de contato, sujeitos a atualização e consentimento.
+- POST /api/public/mila/leads recebe consentimento, origem, intenção, produto quando conhecido e requestId estável nos reenvios. Retorna 202 com accepted. A atribuição é separada e privilegiada.
+- GET /api/public/certificate-sales/catalog expõe os produtos e preços autorizados. POST /api/public/certificate-sales/orders registra o pedido e exige requestId e chave de acompanhamento; não logar a chave.
+- /api/admin/commercial-leads, /api/admin/sellers e /api/admin/commercial-central exigem identidade de diretoria. A Central fornece teams, report, report.csv, sale-candidates, sales, rules, presence e histórico financeiro.
+- /api/seller/commercial-leads e /api/seller/commercial-central usam a identidade autenticada e limitam resultados à carteira ou à equipe sob liderança. IDs solicitados pelo cliente não atribuem permissões. A presença usa o identificador da sessão comercial.
+- Não entregar tokens de diretoria ou de vendedores ao Escritório Virtual. Antes de conectar um sistema externo, definir identidade de serviço com escopo próprio, autenticação e auditoria independentes, contrato versionado e testes de isolamento. Nenhum conector externo foi ativado nesta entrega.
+
+Critérios de aceite
+Backup recuperável, 18 migrations ou o conjunto atualizado confirmado pelo inventário, pools com identidades distintas, verificações negativas de RLS, catálogo HTTP 200 pelo proxy, leads e pedidos idempotentes, comissão individual apenas após pagamento e emissão, e evidências de rollback e recuperação. A versão candidata local não substitui os critérios da janela.

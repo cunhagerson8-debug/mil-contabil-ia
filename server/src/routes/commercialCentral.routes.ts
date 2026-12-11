@@ -281,7 +281,8 @@ adminCentralRouter.post("/sales",route(async(req,res)=>{
       JOIN certificate_sale_customers c ON c.id=o.customer_id AND c.email=l.email::text
       JOIN commercial_lead_sellers s ON s.user_id=l.seller_id AND s.firm_id=l.seller_firm_id
       JOIN users u ON u.id=s.user_id AND u.firm_id=s.firm_id
-      WHERE l.id=$1 AND u.role='commercial_seller' AND o.price_cents>0 FOR UPDATE OF l,o`,[leadId,orderId]);
+      WHERE l.id=$1 AND u.role='commercial_seller' AND u.deleted_at IS NULL AND o.price_cents>0
+      AND o.issuance_state<>'cancelled' AND o.payment_state<>'reversed' FOR UPDATE OF l,o`,[leadId,orderId]);
     if(!match) throw new ConflictError("O pedido e o lead devem ter produto, contato e responsável compatíveis.");
     const {rows:[sale]}=await client.query(`INSERT INTO commercial_team_sales(lead_id,order_id,seller_id,firm_id,product,amount_cents,rule_id,team_id,actor_id)
       SELECT $1,$2,$3,$4,$5,$6,(SELECT CASE WHEN enabled THEN id END FROM commercial_commission_rules WHERE seller_id=$3 AND product=$5 ORDER BY created_at DESC,id DESC LIMIT 1),
@@ -370,4 +371,17 @@ adminCentralRouter.post("/sales/:id/reversal",route(async(req,res)=>{
       [id,ctx.userId,reference,-sale.amount_cents]);
   });
   res.sendStatus(204);
+}));
+
+adminCentralRouter.get("/sale-candidates",route(async(req,res)=>{
+  res.json(await withVerifiedAdmin(req.tenantContext!,async client=>({candidates:(await client.query(`
+    SELECT l.id AS "leadId",o.id AS "orderId",l.name,o.product,o.created_at AS "orderedAt"
+    FROM commercial_leads l JOIN certificate_sale_customers c ON c.email=l.email::text
+    JOIN certificate_sale_orders o ON o.customer_id=c.id AND o.product=l.product
+    JOIN commercial_lead_sellers s ON s.user_id=l.seller_id AND s.firm_id=l.seller_firm_id
+    JOIN users u ON u.id=s.user_id AND u.firm_id=s.firm_id
+    WHERE u.role='commercial_seller' AND u.deleted_at IS NULL AND o.price_cents>0
+      AND o.issuance_state<>'cancelled' AND o.payment_state<>'reversed'
+      AND NOT EXISTS(SELECT 1 FROM commercial_team_sales sales WHERE sales.order_id=o.id)
+    ORDER BY o.created_at DESC,l.created_at DESC,l.id LIMIT 100`)).rows}),true));
 }));

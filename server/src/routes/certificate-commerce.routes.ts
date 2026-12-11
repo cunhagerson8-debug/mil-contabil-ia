@@ -26,6 +26,10 @@ function handle(handler: (req: Request, res: Response) => Promise<void>): Reques
   };
 }
 
+function publicSalesEnabled(): boolean {
+  return process.env.CERTIFICATE_SALES_ENABLED === "true";
+}
+
 export const publicCertificateSales = Router();
 publicCertificateSales.use(rateLimit({ windowMs: 60_000, limit: 15, standardHeaders: "draft-8", legacyHeaders: false }));
 publicCertificateSales.use((_req, res, next) => {
@@ -36,9 +40,13 @@ publicCertificateSales.get("/catalog", handle(async (_req, res) => {
   const products = await withPlatformReadOnlyContext(async client => (await client.query(
     "SELECT code, price_cents FROM certificate_sale_products ORDER BY code",
   )).rows);
-  res.json({ products });
+  res.json({ products: publicSalesEnabled() ? products : products.map(product => ({
+    code: product.code,
+    price_cents: null,
+  })) });
 }));
 publicCertificateSales.post("/orders", handle(async (req, res) => {
+  if (!publicSalesEnabled()) throw new ServiceUnavailableError("Solicite atendimento para confirmar as condições comerciais.");
   const input = orderInput.parse(req.body);
   const result = await withPlatformContext(client => createCertificateOrder(client, input));
   res.status(201).json(result);

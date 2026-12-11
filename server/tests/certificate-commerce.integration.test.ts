@@ -175,6 +175,7 @@ test("isolated HTTP: catalog, site and Mila orders, admin listing and sandbox we
     });
     process.env.DATABASE_URL = `postgres://mil_app@127.0.0.1:${port}/postgres`;
     process.env.ADMIN_DATABASE_URL = `postgres://mil_platform_login@127.0.0.1:${port}/postgres`;
+    process.env.CERTIFICATE_SALES_ENABLED = "true";
     process.env.NODE_ENV = "test";
     process.env.JWT_SECRET = "fixture-jwt-not-used";
     process.env.RLS_CONTEXT_SECRET = "fixture-rls-context-00000000000000000000";

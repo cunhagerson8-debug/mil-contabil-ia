@@ -65,6 +65,11 @@ const MILA_OPTIONS = [
   "Já sou cliente",
 ];
 
+const commercialPhone = import.meta.env.VITE_PUBLIC_COMMERCIAL_WHATSAPP?.trim();
+const commercialWhatsApp = typeof commercialPhone === "string" && /^\+55[1-9]\d{9,10}$/.test(commercialPhone)
+  ? "https://wa.me/" + commercialPhone.slice(1)
+  : undefined;
+
 const navigation = [
   { label: "Funcionalidades", href: "#funcionalidades" },
   { label: "Planos", href: "#planos" },
@@ -934,6 +939,12 @@ export default function PublicLandingPage({
                 Preencha os dados para solicitar uma demonstração da assinatura
                 da plataforma.
               </p>
+              {commercialWhatsApp && (
+                <a href={commercialWhatsApp} target="_blank" rel="noopener noreferrer"
+                  className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-xl border border-amber-300 px-4 py-2 text-sm font-bold text-amber-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-300">
+                  <MessageCircle size={18} aria-hidden="true" /> Falar no WhatsApp comercial
+                </a>
+              )}
               <div className="mt-8 rounded-2xl border border-white/10 bg-white/[0.04] p-5">
                 <p className="text-sm font-bold text-white">
                   Um espaço para conhecer a plataforma

@@ -19,6 +19,7 @@ const post=(path:string,body:unknown)=>apiRequest<void>(path,{method:"POST",body
 type Team={id:string;name:string;status:string;leader?:string;leaderName?:string};
 type Member={team:string;id:string;name:string;status:string;leads?:number;sales?:number};
 type Sale={id:string;orderId?:string;product:keyof typeof products;amount:number;payment:string;issuance:string;seller?:string;commission:number|null;status:string|null};
+type SaleCandidate={leadId:string;orderId:string;name:string;product:keyof typeof products;orderedAt:string};
 type Session={openedAt:string;lastSeenAt:string;endedAt:string|null;estimated:boolean;browser:string|null;durationSeconds:number};
 type Lead={id:string;name:string;status:string;seller:string};
 type TeamResults={members:Member[];leads:Lead[];totals?:{sales:number;issued:number;revenue:string}};
@@ -44,6 +45,7 @@ export function AdminCommercialCentral() {
   const [members,setMembers]=useState<Member[]>([]);
   const [sellers,setSellers]=useState<ManagedSeller[]>([]);
   const [sales,setSales]=useState<Sale[]>([]);
+  const [candidates,setCandidates]=useState<SaleCandidate[]>([]);
   const [sessions,setSessions]=useState<Session[]>();
   const [events,setEvents]=useState<{kind:string;occurredAt:string;reference:string|null}[]>();
   const [error,setError]=useState("");
@@ -51,8 +53,8 @@ export function AdminCommercialCentral() {
   const [busy,setBusy]=useState(false);
   useEffect(()=>{
     let active=true;
-    Promise.all([apiRequest<Record<string,unknown>>(admin+"/report",{query}),apiRequest<{teams:Team[];members:Member[]}>(admin+"/teams"),sellersApi.list(),apiRequest<{sales:Sale[]}>(admin+"/sales")]).then(([r,t,u,s])=>{
-      if(active){setReport(r);setTeams(t.teams);setMembers(t.members);setSellers(u.sellers);setSales(s.sales);}
+    Promise.all([apiRequest<Record<string,unknown>>(admin+"/report",{query}),apiRequest<{teams:Team[];members:Member[]}>(admin+"/teams"),sellersApi.list(),apiRequest<{sales:Sale[]}>(admin+"/sales"),apiRequest<{candidates:SaleCandidate[]}>(admin+"/sale-candidates")]).then(([r,t,u,s,c])=>{
+      if(active){setReport(r);setTeams(t.teams);setMembers(t.members);setSellers(u.sellers);setSales(s.sales);setCandidates(c.candidates);}
     }).catch(e=>{if(active)setError(e.message);});
     return ()=>{active=false;};
   },[query,tick]);
@@ -107,10 +109,17 @@ export function AdminCommercialCentral() {
     </section>
     <section className={card}>
       <h3 className="font-bold">Vendas e comissões</h3>
-      <form className="grid gap-2 sm:grid-cols-3" onSubmit={e=>submit(e,d=>post(admin+"/sales",{leadId:text(d,"lead"),orderId:text(d,"order")}))}>
-        <label>ID do lead<input name="lead" required className={field+" block w-full"}/></label>
-        <label>ID do pedido<input name="order" required className={field+" block w-full"}/></label>
-        <button disabled={busy} className={button}>Registrar venda</button>
+      <form className="grid gap-2 sm:grid-cols-3" onSubmit={e=>submit(e,d=>{
+        const [leadId,orderId]=text(d,"candidate").split(":");
+        return post(admin+"/sales",{leadId,orderId});
+      })}>
+        <label className="sm:col-span-2">Pedido e oportunidade<select name="candidate" required className={field+" block w-full"} defaultValue="">
+          <option value="">{candidates.length?"Selecione um pedido":"Nenhum pedido vinculado a oportunidade atribuída"}</option>
+          {candidates.map(item=><option key={item.leadId+":"+item.orderId} value={item.leadId+":"+item.orderId}>
+            {item.name} · {products[item.product]} · {time(item.orderedAt)}
+          </option>)}
+        </select></label>
+        <button disabled={busy||!candidates.length} className={button}>Registrar venda</button>
       </form>
       <form className="grid gap-2 sm:grid-cols-3" onSubmit={e=>submit(e,d=>post(admin+"/rules",{
         sellerId:text(d,"seller"),product:text(d,"product"), ...(text(d,"kind")==="fixed"?{fixedCents:Number(text(d,"value"))}:{rateBasisPoints:Number(text(d,"value"))}),enabled:d.has("enabled"),recurring:d.has("recurring")

@@ -25,6 +25,7 @@ test("central: team approval and isolation, presence, financial eligibility, ide
   process.env.ADMIN_DATABASE_URL="postgresql://mil_platform_login@"+target;
   process.env.JWT_SECRET="central-tests-jwt-fixture";
   process.env.GEMINI_API_KEY="fixture";
+  process.env.CERTIFICATE_SALES_ENABLED="true";
   process.env.NODE_ENV="production";
   const {createApp}=await import("../src/app.js");
   const {closePool}=await import("../src/db/pool.js");
@@ -89,7 +90,10 @@ test("central: team approval and isolation, presence, financial eligibility, ide
   await req(admin+"/rules",201,ad,"POST",{sellerId:b,product:"e-cpf",fixedCents:5000,enabled:true});
   await req(admin+"/rules",201,ad,"POST",{sellerId:b,product:"mil_contabil_ia",rateBasisPoints:300,enabled:false,recurring:true});
   await req(admin+"/rules",400,ad,"POST",{sellerId:b,product:"mil_contabil_ia",rateBasisPoints:300,enabled:true});
+  await req(admin+"/sale-candidates",403,tb);
+  assert.ok((await req(admin+"/sale-candidates",200,ad)).candidates.some((row:{orderId:string})=>row.orderId===order.id));
   const {sale}=await req(admin+"/sales",201,ad,"POST",{leadId:lead.id,orderId:order.id});
+  assert.ok(!(await req(admin+"/sale-candidates",200,ad)).candidates.some((row:{orderId:string})=>row.orderId===order.id));
   await req(admin+"/sales",409,ad,"POST",{leadId:lead.id,orderId:order.id});
   assert.equal((await req(seller+"/sales",200,tb)).sales[0].commission,null);
   assert.equal((await req(seller+"/sales",200,ta)).sales.length,0);
