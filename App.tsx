@@ -114,10 +114,36 @@ function useNavItems(): NavItem[] {
 }
 
 // =============================================================================
-// Dashboard
+// Dashboards
 // =============================================================================
 
-const Dashboard = ({ onNavigate }: { onNavigate: (s: AppSection, opts?: { openCreateForm?: boolean }) => void }) => {
+function PlatformDashboardHome({ onNavigate }: { onNavigate: (section: AppSection) => void }) {
+  return (
+    <section className="p-4 md:p-8" aria-labelledby="platform-dashboard-heading">
+      <h1 id="platform-dashboard-heading" className="text-2xl font-bold text-slate-800">Administração da Plataforma</h1>
+      <div className="mt-6 grid gap-4 sm:grid-cols-2">
+        <button
+          type="button"
+          className="rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-sm hover:border-blue-300"
+          onClick={() => onNavigate(AppSection.ESCRITORIOS)}
+        >
+          <span className="flex items-center gap-2 font-bold text-slate-800"><Building2 size={18} /> Escritórios</span>
+          <span className="mt-2 block text-sm text-slate-500">Consulte e gerencie os escritórios da plataforma.</span>
+        </button>
+        <button
+          type="button"
+          className="rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-sm hover:border-blue-300"
+          onClick={() => onNavigate(AppSection.GESTAO_SITE)}
+        >
+          <span className="flex items-center gap-2 font-bold text-slate-800"><Globe size={18} /> Gestão do Site</span>
+          <span className="mt-2 block text-sm text-slate-500">Acompanhe as solicitações comerciais e os pedidos de certificados.</span>
+        </button>
+      </div>
+    </section>
+  );
+}
+
+const OfficeDashboard = ({ onNavigate }: { onNavigate: (s: AppSection, opts?: { openCreateForm?: boolean }) => void }) => {
   const { user, canAccessCompany } = useAuth();
   const role = user!.role;
 
@@ -128,6 +154,7 @@ const Dashboard = ({ onNavigate }: { onNavigate: (s: AppSection, opts?: { openCr
   const [rawAlerts, setRawAlerts] = useState<any[]>([]);
   const [dashboardLoading, setDashboardLoading] = useState(true);
   const [dashboardError, setDashboardError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -159,7 +186,7 @@ const Dashboard = ({ onNavigate }: { onNavigate: (s: AppSection, opts?: { openCr
     }
     load();
     return () => { cancelled = true; };
-  }, []);
+  }, [loadAttempt, user?.id, user?.firmId]);
 
   // Escopo multi-tenant: filtra cada dataset pelo acesso do usuário atual,
   // espelhando exatamente o que as RLS policies já fizeram no banco
@@ -260,8 +287,12 @@ const Dashboard = ({ onNavigate }: { onNavigate: (s: AppSection, opts?: { openCr
       <div className="p-4 md:p-8 flex flex-col items-center justify-center min-h-[400px] text-center">
         <div className="inline-flex items-center gap-2.5 px-4 py-3 bg-red-50 border border-red-200 rounded-xl mb-4">
           <AlertCircle size={16} className="text-red-500" />
-          <p className="text-sm text-red-700 font-medium">{dashboardError}</p>
+          <p role="alert" className="text-sm text-red-700 font-medium">{dashboardError}</p>
         </div>
+        <button type="button" className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold"
+          onClick={() => setLoadAttempt(attempt => attempt + 1)}>
+          Tentar novamente
+        </button>
       </div>
     );
   }
@@ -681,8 +712,15 @@ function AuthenticatedShell() {
 
   // Load alert count for topbar bell badge
   useEffect(() => {
-    alertsApi.list().then((data) => setRawAlerts(data)).catch(() => {});
-  }, [activeSection]);
+    if (!user?.firmId || isPlatformAdmin) return;
+    let active = true;
+    alertsApi.list().then((data) => {
+      if (active) setRawAlerts(data);
+    }).catch(() => {
+      if (active) setRawAlerts([]);
+    });
+    return () => { active = false; };
+  }, [activeSection, isPlatformAdmin, user?.firmId, user?.id]);
 
   // Navegação vinda do Dashboard (KPIs e Ações Rápidas) pode pedir para abrir
   // diretamente o formulário de criação ao chegar na seção de destino.
@@ -882,17 +920,21 @@ function AuthenticatedShell() {
             </h2>
           </div>
           <div className="flex items-center gap-3">
-            <button
-              onClick={() => navigateTo(AppSection.ALERTAS)}
-              className="relative p-2 hover:bg-slate-100 rounded-xl transition-colors"
-            >
-              <Bell size={18} className="text-slate-500" />
-              {rawAlerts && rawAlerts.filter((a: any) => !a.read).length > 0 && (
-                <span className="absolute top-1 right-1 w-4 h-4 bg-red-500 text-white text-[9px] font-black rounded-full flex items-center justify-center">
-                  {rawAlerts.filter((a: any) => !a.read).length}
-                </span>
-              )}
-            </button>
+            {!isPlatformAdmin && user?.firmId && (
+              <button
+                type="button"
+                aria-label="Central de Alertas"
+                onClick={() => navigateTo(AppSection.ALERTAS)}
+                className="relative p-2 hover:bg-slate-100 rounded-xl transition-colors"
+              >
+                <Bell size={18} className="text-slate-500" />
+                {rawAlerts && rawAlerts.filter((a: any) => !a.read).length > 0 && (
+                  <span className="absolute top-1 right-1 w-4 h-4 bg-red-500 text-white text-[9px] font-black rounded-full flex items-center justify-center">
+                    {rawAlerts.filter((a: any) => !a.read).length}
+                  </span>
+                )}
+              </button>
+            )}
             <button
               onClick={() => navigateTo(AppSection.PERFIL)}
               className="hidden sm:flex items-center gap-2.5 hover:bg-slate-50 rounded-xl pl-1 pr-2 py-1 -my-1 transition-colors"
@@ -927,7 +969,11 @@ function AuthenticatedShell() {
 
         <div className="flex-1 overflow-y-auto">
           <div className="w-full max-w-none pb-12">
-            {activeSection === AppSection.DASHBOARD          && <Dashboard onNavigate={navigateTo} />}
+            {activeSection === AppSection.DASHBOARD && (
+              isPlatformAdmin
+                ? <PlatformDashboardHome onNavigate={navigateTo} />
+                : <OfficeDashboard key={user?.id} onNavigate={navigateTo} />
+            )}
             {activeSection === AppSection.EMPRESAS           && <PermissionGuard section={AppSection.EMPRESAS}><Empresas /></PermissionGuard>}
             {activeSection === AppSection.CLIENTES           && <PermissionGuard section={AppSection.CLIENTES}><Clientes /></PermissionGuard>}
             {activeSection === AppSection.OBRIGACOES_FISCAIS && <PermissionGuard section={AppSection.OBRIGACOES_FISCAIS}><ObrigacoesFiscais /></PermissionGuard>}
