@@ -1,3 +1,4 @@
+import type { CertificateContactIntent } from "./CertificateSales";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { CheckCircle2, Loader2, X } from "lucide-react";
@@ -33,15 +34,18 @@ const initialForm: LeadFormState = {
   website: "",
 };
 
-export default function MilaLeadCapture({ onClose, certificateProduct }: {
+export default function MilaLeadCapture({ onClose, certificateProduct, certificateIntent }: {
   onClose: () => void;
   certificateProduct?: MilaCertificateProduct;
+  certificateIntent?: CertificateContactIntent;
 }) {
   const [form, setForm] = useState(initialForm);
   const [loading, setLoading] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const productDetails = certificateProduct ? `Interesse em certificado digital ${certificateProduct}.` : "";
+  const productDetails = certificateIntent === "renewal" ? "Solicitação de renovação de certificado digital."
+    : certificateIntent === "consultation" ? "Solicitação de contato sobre certificado digital."
+    : certificateProduct ? `Interesse em certificado digital ${certificateProduct}.` : "";
   const detailsMaxLength = productDetails ? 500 - productDetails.length - 1 : 500;
 
   function update<K extends keyof LeadFormState>(
@@ -53,7 +57,7 @@ export default function MilaLeadCapture({ onClose, certificateProduct }: {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!form.consent || (!certificateProduct && !form.serviceInterest) || loading) return;
+    if (!form.consent || (!productDetails && !form.serviceInterest) || loading) return;
     const details = [productDetails, form.voluntaryDetails.trim()].filter(Boolean).join("\n");
 
     setLoading(true);
@@ -86,7 +90,7 @@ export default function MilaLeadCapture({ onClose, certificateProduct }: {
         <div className="flex items-start gap-3">
           <CheckCircle2 size={20} className="mt-0.5 shrink-0 text-emerald-600" />
           <div>
-            <p className="font-bold text-slate-900">{certificateProduct ? "Interesse registrado" : "Solicitação recebida"}</p>
+            <p className="font-bold text-slate-900">{productDetails ? "Interesse registrado" : "Solicitação recebida"}</p>
             <p className="mt-1 leading-5">
               O servidor confirmou o recebimento. Nossa equipe poderá entrar em contato pelo WhatsApp.
             </p>
@@ -174,8 +178,8 @@ export default function MilaLeadCapture({ onClose, certificateProduct }: {
           />
         </label>
 
-        {certificateProduct ? (
-          <p className="text-xs font-bold text-slate-700">Interesse em certificado digital {certificateProduct}</p>
+        {productDetails ? (
+          <p className="text-xs font-bold text-slate-700">{productDetails}</p>
         ) : <label className="block text-xs font-bold text-slate-700">
           Interesse
           <select

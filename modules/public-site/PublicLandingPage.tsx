@@ -3,6 +3,7 @@ import type { FormEvent, ReactNode } from "react";
 import {
   ArrowDown,
   ArrowRight,
+  BadgeCheck,
   BarChart3,
   Bot,
   Building2,
@@ -25,7 +26,7 @@ import {
 import { MILA_MAX_MESSAGE_LENGTH, sendMilaMessage as requestMilaResponse, type MilaCertificateProduct } from "../../services/publicMilaApi";
 import { submitPublicCommercialLead } from "../../services/publicCommercialLeadApi";
 import MilaLeadCapture from "./MilaLeadCapture";
-import CertificateSales, { CertificateHighlight, CertificateOrderForm, certificateSalesPath, formatCertificatePrice, loadCertificateCatalog, type CertificateCatalog, type CertificateOrigin } from "./CertificateSales";
+import CertificateSales, { CertificateHighlight, CertificateOrderForm, certificateSalesPath, formatCertificatePrice, loadCertificateCatalog, type CertificateCatalog, type CertificateContactIntent, type CertificateOrigin } from "./CertificateSales";
 
 interface PublicLandingPageProps {
   onLogin: () => void;
@@ -249,6 +250,8 @@ export default function PublicLandingPage({
 }: PublicLandingPageProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [milaOpen, setMilaOpen] = useState(false);
+  const [certificateIntent, setCertificateIntent] = useState<CertificateContactIntent>();
+  const milaDialogRef = useRef<HTMLDialogElement>(null);
   const [milaMessages, setMilaMessages] = useState<MilaChatMessage[]>([]);
   const [milaInput, setMilaInput] = useState("");
   const [milaLoading, setMilaLoading] = useState(false);
@@ -345,8 +348,29 @@ export default function PublicLandingPage({
     void sendMilaMessage(milaInput);
   }
 
+  useEffect(() => {
+    const dialog = milaDialogRef.current;
+    if (milaOpen && dialog && !dialog.open) dialog.showModal();
+  }, [milaOpen]);
+
+  function closeMila() {
+    milaDialogRef.current?.close();
+    setMilaOpen(false);
+  }
+
+  function startCertificateContact(intent: CertificateContactIntent) {
+    setCertificateIntent(intent);
+    setMilaCertificateProduct(undefined);
+    setMilaInput("");
+    setMilaError(null);
+    setMilaMessages([]);
+    setMilaLeadCaptureOpen(true);
+    setMilaOpen(true);
+  }
+
   function startCertificateConversation(product: MilaCertificateProduct) {
     setMilaOpen(true);
+    setCertificateIntent(undefined);
     setMilaCertificateProduct(product);
     setCertificateOrigin("mil_contabil_site");
     setMilaInput("");
@@ -418,7 +442,9 @@ export default function PublicLandingPage({
   }
 
   return (
-    <div id="inicio" className="min-h-screen overflow-hidden bg-[#071426] text-white">
+    <div className="flex h-dvh flex-col overflow-hidden bg-[#071426] text-white">
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+      <div id="inicio" />
       <header className="sticky top-0 z-50 border-b border-white/10 bg-[#071426]/90 backdrop-blur-xl">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6 lg:px-8">
           <a
@@ -532,7 +558,7 @@ export default function PublicLandingPage({
       <main>
         {certificatesPage ? (
           <CertificateSales
-            onMila={() => setMilaOpen(true)}
+            onContact={startCertificateContact}
             milaLoading={milaLoading}
             onContract={startCertificateConversation}
             catalog={certificateCatalog}
@@ -1090,13 +1116,15 @@ export default function PublicLandingPage({
           </div>
         </div>
       </footer>
+      </div>
 
-      {milaOpen ? (
-        <section
+      {milaOpen && (
+        <dialog
+          ref={milaDialogRef}
           id="mila-chat"
-          role="dialog"
+          onCancel={event => { event.preventDefault(); closeMila(); }}
           aria-labelledby="mila-chat-title"
-          className="fixed inset-2 z-[60] flex h-[calc(100dvh-1rem)] max-h-[calc(100dvh-1rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-800 shadow-2xl shadow-slate-950/30 sm:inset-y-[6dvh] sm:left-auto sm:right-6 sm:h-[88dvh] sm:max-h-[88dvh] sm:w-[min(460px,calc(100vw-3rem))] sm:rounded-3xl"
+          className="fixed inset-2 m-0 w-auto max-w-none open:flex backdrop:bg-slate-950/50 h-[calc(100dvh-1rem)] max-h-[calc(100dvh-1rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-800 shadow-2xl shadow-slate-950/30 sm:inset-y-[6dvh] sm:left-auto sm:right-6 sm:h-[88dvh] sm:max-h-[88dvh] sm:w-[min(460px,calc(100vw-3rem))] sm:rounded-3xl"
         >
           <header className="flex shrink-0 items-center justify-between bg-[#0b2340] px-4 py-4 text-white">
             <div className="flex items-center gap-3">
@@ -1110,7 +1138,7 @@ export default function PublicLandingPage({
             </div>
             <button
               type="button"
-              onClick={() => setMilaOpen(false)}
+              onClick={closeMila}
               aria-label="Fechar conversa com a Mila"
               className="flex h-10 w-10 items-center justify-center rounded-xl text-white/80 transition hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
             >
@@ -1203,7 +1231,7 @@ export default function PublicLandingPage({
             {milaLeadCaptureOpen && (
               milaCertificateProduct
                 ? <CertificateOrderForm key={milaCertificateProduct} initialProduct={certificateCode} origin={certificateOrigin} price={certificatePrice} />
-                : <MilaLeadCapture onClose={() => setMilaLeadCaptureOpen(false)} />
+                : <MilaLeadCapture key={certificateIntent} certificateIntent={certificateIntent} onClose={() => setMilaLeadCaptureOpen(false)} />
             )}
             {!certificatesPage && (
               <a href={certificateSalesPath} className="font-semibold text-blue-800 underline">
@@ -1237,19 +1265,33 @@ export default function PublicLandingPage({
               Não informe senhas, documentos ou dados sigilosos. Respostas fiscais e trabalhistas exigem validação profissional.
             </p>
           </form>
-        </section>
-      ) : (
+        </dialog>
+      )}
+
+      <div className="flex shrink-0 items-end justify-between gap-2 border-t border-white/10 bg-[#071426] px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:px-6">
+        {!certificatesPage && (
+          <a
+            href={certificateSalesPath}
+            aria-label="Certificado Digital"
+            className="inline-flex min-h-12 items-center gap-2 rounded-full border border-amber-300 bg-[#0b2340] px-3 py-2 text-sm font-bold text-white shadow-lg motion-safe:transition motion-safe:hover:-translate-y-0.5 hover:bg-[#12345a] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-300 sm:px-5"
+          >
+            <BadgeCheck aria-hidden="true" size={20} className="shrink-0 text-amber-200 motion-safe:animate-[pulse_2s_ease-in-out_2]" />
+            Certificado<span className="-ml-1 hidden sm:inline">Digital</span>
+          </a>
+        )}
         <button
           type="button"
           onClick={() => setMilaOpen(true)}
           aria-expanded={milaOpen}
-          aria-controls="mila-chat"
-          className="fixed bottom-5 right-4 z-[60] inline-flex min-h-14 items-center gap-2.5 rounded-full border border-amber-200/70 bg-[#0b2340] px-5 text-sm font-extrabold text-white shadow-xl shadow-slate-950/25 transition hover:-translate-y-0.5 hover:bg-[#12345a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 sm:right-6"
+          aria-haspopup="dialog"
+          aria-controls={milaOpen ? "mila-chat" : undefined}
+          aria-label="Fale com a Mila"
+          className="ml-auto inline-flex min-h-12 items-center gap-2 rounded-full border border-amber-200/70 bg-[#0b2340] px-3 py-2 text-sm font-extrabold text-white shadow-xl shadow-slate-950/25 motion-safe:transition motion-safe:hover:-translate-y-0.5 hover:bg-[#12345a] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-300 sm:px-5"
         >
-          <MessageCircle size={19} className="text-amber-200" />
-          Fale com a Mila
+          <MessageCircle aria-hidden="true" size={19} className="shrink-0 text-amber-200" />
+          <span className="hidden sm:inline">Fale com a</span><span className="sm:-ml-1">Mila</span>
         </button>
-      )}
+      </div>
     </div>
   );
 }

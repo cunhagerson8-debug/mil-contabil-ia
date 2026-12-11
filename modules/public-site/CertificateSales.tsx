@@ -1,3 +1,4 @@
+import { BadgeCheck, FileCheck2, Headset, RefreshCw } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
 import type { MilaCertificateProduct } from "../../services/publicMilaApi";
 
@@ -21,6 +22,7 @@ export function formatCertificatePrice(cents: number) {
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(cents / 100);
 }
 
+export type CertificateContactIntent = "renewal" | "consultation";
 export type CertificateOrigin = "mil_contabil_site" | "mil_contabil_mila";
 const apiBase = import.meta.env.VITE_API_URL ?? window.location.origin;
 
@@ -106,8 +108,8 @@ export function CertificateHighlight() {
   );
 }
 
-export default function CertificateSales({ onMila, onContract, milaLoading, catalog }: {
-  onMila: () => void;
+export default function CertificateSales({ onContact, onContract, milaLoading, catalog }: {
+  onContact: (intent: CertificateContactIntent) => void;
   onContract: (productLabel: MilaCertificateProduct) => void;
   milaLoading: boolean;
   catalog: CertificateCatalog | null;
@@ -127,9 +129,12 @@ export default function CertificateSales({ onMila, onContract, milaLoading, cata
 
   return (
     <section id="certificados" aria-labelledby="certificate-title" className="scroll-mt-24 bg-[#071426] px-6 py-16 sm:py-24">
-      <div className="mx-auto max-w-5xl space-y-6">
-        <h1 id="certificate-title" className="text-3xl font-black sm:text-5xl">MIL Certificados Digitais</h1>
-        <p className="text-lg text-slate-300">Escolha seu certificado digital e solicite o atendimento da equipe com a Mila.</p>
+      <div className="mx-auto max-w-5xl space-y-10">
+        <header className="max-w-3xl space-y-4">
+          <BadgeCheck aria-hidden="true" className="h-10 w-10 text-amber-300" />
+          <h1 id="certificate-title" className="text-3xl font-black sm:text-5xl">MIL Certificados Digitais</h1>
+          <p className="text-lg text-slate-300">Solicite seu e-CPF ou e-CNPJ. A equipe orienta a escolha, confirma a documentação e acompanha a emissão ou a renovação.</p>
+        </header>
         <fieldset>
           <legend className="mb-4 text-slate-300">Selecione um certificado</legend>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -152,7 +157,7 @@ export default function CertificateSales({ onMila, onContract, milaLoading, cata
                 <p className="my-5 text-3xl font-black text-amber-300">{catalog?.[item.code] !== undefined ? formatCertificatePrice(catalog[item.code]!) : catalog ? "Preço indisponível" : "Consultando preço…"}</p>
                 <button
                   type="button"
-                  aria-label={`QUERO CONTRATAR ${item.label}`}
+                  aria-label={`Solicitar certificado ${item.label}`}
                   aria-haspopup="dialog"
                   className="w-full rounded-xl bg-blue-600 px-5 py-3 font-extrabold text-white hover:bg-blue-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-300 disabled:opacity-60"
                   disabled={milaLoading || catalog?.[item.code] === undefined}
@@ -161,16 +166,33 @@ export default function CertificateSales({ onMila, onContract, milaLoading, cata
                     onContract(item.label);
                   }}
                 >
-                  QUERO CONTRATAR
+                  Solicitar certificado
                 </button>
               </div>
             ))}
           </div>
         </fieldset>
         <p role="status" className="sr-only">{selectedProduct && `${selectedProduct.label} selecionado.`}</p>
-        <button type="button" className="rounded-xl bg-amber-300 px-5 py-3 font-bold text-[#071426] hover:bg-amber-200" onClick={onMila}>
-          Falar com a Mila
-        </button>
+        <section aria-labelledby="certificate-process" className="space-y-5 rounded-2xl border border-blue-400/30 bg-[#0b2340] p-5 sm:p-8">
+          <h2 id="certificate-process" className="text-2xl font-bold">Como funciona o atendimento</h2>
+          <ol className="grid gap-5 text-slate-200 md:grid-cols-3">
+            <li><span className="block font-bold text-amber-200">Solicitação</span> Escolha e-CPF ou e-CNPJ e informe seu contato.</li>
+            <li><span className="block font-bold text-amber-200">Documentação e validação</span> A equipe informa os documentos necessários e orienta a validação da identidade.</li>
+            <li><span className="block font-bold text-amber-200">Emissão ou renovação</span> A equipe confirma as próximas etapas conforme a certificadora.</li>
+          </ol>
+          <p className="flex items-start gap-3 text-sm text-slate-200">
+            <FileCheck2 aria-hidden="true" size={20} className="shrink-0 text-amber-300" />
+            Os formatos A1 e A3 têm formas diferentes de armazenamento. Consulte a equipe sobre a opção adequada e a disponibilidade.
+          </p>
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <button type="button" aria-haspopup="dialog" onClick={() => onContact("renewal")} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-amber-300 px-5 py-3 font-bold text-[#071426] hover:bg-amber-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-300">
+              <RefreshCw aria-hidden="true" size={18} /> Solicitar renovação
+            </button>
+            <button type="button" aria-haspopup="dialog" onClick={() => onContact("consultation")} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-blue-300 px-5 py-3 font-bold text-white hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-300">
+              <Headset aria-hidden="true" size={18} /> Falar com um consultor
+            </button>
+          </div>
+        </section>
       </div>
     </section>
   );
