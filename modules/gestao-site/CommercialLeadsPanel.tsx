@@ -41,6 +41,29 @@ export default function CommercialLeadsPanel() {
 
   const [filters, setFilters] = useState<LeadFilters>({});
   const [sellers, setSellers] = useState<CommercialSeller[]>([]);
+  const [distributionFirm, setDistributionFirm] = useState("");
+  const [distributing, setDistributing] = useState(false);
+  const [distributionStatus, setDistributionStatus] = useState("");
+  const distributionFirms = [...new Map(sellers.flatMap(seller =>
+    seller.firmId ? [[seller.firmId, seller.firmName] as const] : [],
+  ))];
+
+  async function distributePublicQueue() {
+    if (!distributionFirm || distributing) return;
+    setDistributing(true);
+    setDistributionStatus("");
+    try {
+      const result = await commercialLeadsApi.distribute(distributionFirm, 10);
+      setDistributionStatus(result.available
+        ? `${result.assigned} interessados atribuídos. ${result.available} vendedores disponíveis.`
+        : "Nenhum vendedor disponível. Os interessados seguem na fila.");
+      setRefreshKey(value => value + 1);
+    } catch (err) {
+      setDistributionStatus(err instanceof Error ? err.message : "Não foi possível distribuir a fila.");
+    } finally {
+      setDistributing(false);
+    }
+  }
   const [history, setHistory] = useState<{ lead: CommercialLead; events: LeadEvent[] } | null>(null);
   const [note, setNote] = useState("");
   const [showCreate, setShowCreate] = useState(false);
@@ -255,6 +278,20 @@ export default function CommercialLeadsPanel() {
         <label className="grid gap-1 text-sm">Até<input className="rounded-lg border border-slate-200 p-2" type="date" value={filters.to ?? ""} onChange={event => changeFilter("to", event.target.value)} /></label>
       </div>
 
+      <div className="flex flex-wrap items-end gap-3">
+        <label className="flex flex-col gap-1 text-sm font-medium">
+          Escritório para rodízio da fila pública
+          <select className="rounded-lg border border-slate-200 p-2" value={distributionFirm}
+            onChange={event => setDistributionFirm(event.target.value)}>
+            <option value="">Selecione o escritório</option>
+            {distributionFirms.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          </select>
+        </label>
+        <button type="button" disabled={!distributionFirm || distributing}
+          className="rounded-lg bg-[#0b2340] px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+          onClick={() => void distributePublicQueue()}>Distribuir até 10 interessados</button>
+        <p role="status" className="text-sm">{distributionStatus}</p>
+      </div>
       {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
 
       <div className="overflow-hidden rounded-2xl border border-slate-200">

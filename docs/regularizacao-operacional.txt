@@ -1,0 +1,29 @@
+# Regularização operacional do MIL Contábil IA
+
+## Origem dos 404
+
+A auditoria registrou o frontend provisório b341fa2c538843d3e314b17e5dc5425272bc3fbe e o backend ativo 31c497bb839c7ce68f4afb7d406ea3eab3052d1f. Este backend monta /api/public/mila, porém seu app.ts não registra as rotas comerciais de leads, vendedores, Central e certificados. O catálogo de consulta que responde HTTP 200 é servido pelo frontend provisório. Nenhum serviço de produção foi modificado neste trabalho.
+
+O candidato preserva cadastro e convite em /api/admin/sellers, leads e contatos em /api/admin/commercial-leads, carteira em /api/seller/commercial-leads, perfil em /api/seller/profile, vendas e equipes em /api/admin/commercial-central e operação individual em /api/seller/commercial-central. O healthcheck /health confirma o processo da API, /ready verifica as duas conexões e o acesso administrativo ao catálogo. Ambos passam pelo proxy do frontend. A configuração futura deve usar npm run start:railway:frontend e API_PROXY_TARGET apontado à origem privada da API. URLs públicas sem rota respondem 404.
+
+## Rodízio
+
+A diretoria seleciona o escritório e inicia um lote na fila pública. O sistema toma até dez interessados pela interface e até 50 pela API, organiza por ordem de entrada, distribui primeiro a quem tem menor carteira aberta e usa a atribuição mais antiga para desempatar. Só entram vendedores ativos do escritório selecionado, com sessão recente e sem sinal de ausência. Chamadas concorrentes são serializadas e cada lead é bloqueado ao ser selecionado. O histórico existente registra o responsável e o ator administrativo.
+
+Sem vendedor disponível, o lead fica na fila. Leads atualmente atribuídos, manuais, ou com atribuição anterior registrada ficam fora do rodízio. A diretoria mantém o fluxo auditado de reatribuição, inclusive após devolver um lead à fila. A captura pública apenas enfileira. O lote começa com a decisão da diretoria de selecionar o escritório porque a fila pública é global e o contato ainda não pertence a um escritório. Não há agendamento ou redistribuição silenciosa.
+
+## Histórico e corte
+
+O inventário histórico é 001–016 e requer revalidação em janela autorizada. Se confirmado, aplicar 017–026 e 037–046, na ordem numérica e em transações separadas conforme o runner. Não há arquivos 027–036 no candidato. A 019 exige o segredo do contexto assinado, a 023 restringe sua execução, 021 e 040 sustentam captação e histórico explicitamente, 041–042 criam o perfil e acesso de vendedor, 043 cobre equipes e presença, 044 o registro financeiro, 045 os preços aprovados e 046 a política financeira. O rodízio usa as tabelas e os grants existentes de 040 e 043.
+
+Confirmar recuperação do backup real fora do Railway e recuperar sua chave pelo fluxo autorizado. Pausar as escritas e o backend legado antes de 019. Preparar mil_app_login e mil_platform_login e conferir o papel efetivo de cada pool. Provisionar ADMIN_DATABASE_URL e o mesmo RLS_CONTEXT_SECRET usado na 019 em autorização específica. Fazer o corte dos dois serviços para o mesmo SHA com jobs suspensos. Aceitar apenas se health, prontidão, 404 real, catálogo /certificados, Mila, convite sintético, RLS, isolamento de vendedor e rodízio passarem. Enquanto a operação financeira estiver pendente, manter venda online desativada e proteger os fluxos de checkout e webhook. Se for necessário recuar depois da 019, usar o ponto de corte compatível com a API anterior e reconciliar escritas posteriores conforme o roteiro principal.
+
+## WhatsApp Business Platform
+
+Coexistência é o fluxo da Meta para usar o número no WhatsApp Business App e na Cloud API. O número institucional 5511964444343 tem link público funcional, o que não verifica elegibilidade da conta. Verificar, com o titular autorizado, se o número está em um WhatsApp Business App atualizado, se o portfólio comercial e o número estão sob controle da empresa, se há WABA ou provedor existente e se o Embedded Signup apresenta a opção de conectar o app existente. Não concluir o fluxo, aprovar compartilhamento de histórico, registrar o número na API, migrar ou desconectar sem decisão expressa. Se a opção não aparecer ou a Meta recusar o número, manter a captação manual pelo aplicativo e registrar a restrição apresentada.
+
+Ensaiar primeiro com número de teste em ambiente isolado. Usar Cloud API oficial, HTTPS e permissões restritas aos ativos necessários. Provisionar token de serviço e segredo do app pelo cofre. O webhook futuro deve validar a assinatura sobre o corpo original, aceitar apenas WABA e phone_number_id autorizados, confirmar recebimento após armazenamento durável, deduplicar pelo ID da mensagem, distinguir eventos do app e estados de entrega, evitar eco e respeitar consentimento e retenção. Vincular o contato à captação e ao histórico comercial já existentes, preservando campanhas e carteira. Testar mensagens recebidas no app e na API, retries, duplicatas, handoff, permissões e ausência de envio involuntário. Nenhum webhook, envio ou credencial da Meta foi provisionado neste candidato.
+
+Referências oficiais da Meta
+https://developers.facebook.com/documentation/business-messaging/whatsapp/overview/
+https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/onboarding-business-app-users/

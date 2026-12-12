@@ -51,7 +51,7 @@ export interface LeadEvent {
   note: string | null;
   createdAt: string;
 }
-export interface CommercialSeller { id: string; name: string }
+export interface CommercialSeller { id: string; name: string; firmId: string | null; firmName: string }
 
 const path = "/api/admin/commercial-leads";
 export const commercialLeadsApi = {
@@ -61,6 +61,11 @@ export const commercialLeadsApi = {
   },
   sellers() {
     return apiRequest<{ sellers: CommercialSeller[] }>(path + "/sellers");
+  },
+  distribute(firmId: string, limit: number) {
+    return apiRequest<{ assigned: number; available: number }>(path + "/distribution", {
+      method: "POST", body: { firmId, limit },
+    });
   },
   assign(id: string, sellerId: string | null) {
     return apiRequest(path + "/" + encodeURIComponent(id) + "/assignment", { method: "PATCH", body: { sellerId } });

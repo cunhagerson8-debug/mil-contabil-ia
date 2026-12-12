@@ -1,4 +1,5 @@
 import { Router, type Request, type Response, type RequestHandler } from "express";
+import { z } from "zod";
 import { ServiceUnavailableError } from "../utils/errors.js";
 import { commercialLeadService } from "../services/commercialLead.service.js";
 import { commercialLeadAssignmentSchema, commercialLeadContactSchema, commercialLeadIdSchema,
@@ -28,6 +29,10 @@ adminCommercialLeadRouter.post("/", handle(async (req, res) => {
 }));
 adminCommercialLeadRouter.get("/sellers", handle(async (req, res) => {
   res.json(await commercialLeadService.sellers(req.tenantContext!));
+}));
+adminCommercialLeadRouter.post("/distribution", handle(async (req, res) => {
+  const { firmId, limit } = z.object({ firmId: z.uuid(), limit: z.int().min(1).max(50) }).strict().parse(req.body);
+  res.json(await commercialLeadService.distribute(req.tenantContext!, firmId, limit));
 }));
 adminCommercialLeadRouter.put("/sellers/:id", handle(async (req, res) => {
   await commercialLeadService.registerSeller(req.tenantContext!, commercialLeadIdSchema.parse(req.params.id));

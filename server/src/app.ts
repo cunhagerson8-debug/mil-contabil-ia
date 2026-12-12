@@ -7,6 +7,7 @@ import express, { Application, Request, Response } from "express";
 import cors from "cors";
 import helmet from "helmet";
 import { env } from "./config/env.js";
+import { withPlatformReadOnlyContext, withPublicLeadContext } from "./db/withTenantContext.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { authRouter } from "./routes/auth.routes.js";
 import { companiesRouter } from "./routes/companies.routes.js";
@@ -39,7 +40,22 @@ export function createApp(): Application {
   app.use(express.json());
 
   app.get("/health", (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
     res.json({ status: "ok", timestamp: new Date().toISOString() });
+  });
+  app.get("/ready", async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      await Promise.all([
+        withPublicLeadContext(client => client.query("SELECT 1")),
+        withPlatformReadOnlyContext(client => client.query(
+          "SELECT price_cents FROM certificate_sale_products LIMIT 0",
+        )),
+      ]);
+      res.json({ status: "ready" });
+    } catch {
+      res.status(503).json({ status: "unavailable" });
+    }
   });
 
   app.use("/api/auth", authRouter);
@@ -71,15 +87,11 @@ export function createApp(): Application {
   app.use("/api/partner/certificate-sales", partnerCertificateSales);
   app.use("/api/certificate-sales/webhooks", certificateSalesWebhook);
   const frontendDist = fileURLToPath(new URL("../../dist", import.meta.url));
-app.use(express.static(frontendDist));
-
-app.use((req, res, next) => {
-  if (req.path.startsWith("/api")) {
-    return next();
-  }
-
-  res.sendFile(path.join(frontendDist, "index.html"));
-});
+  app.use(express.static(frontendDist));
+  app.get(["/", "/certificados"], (req, res, next) => {
+    if (!req.accepts("html")) return next();
+    res.sendFile(path.join(frontendDist, "index.html"));
+  });
 
   // 404 para rotas não mapeadas
   app.use((req: Request, res: Response) => {

@@ -162,16 +162,28 @@ export function createMilaService(generate: MilaGenerator) {
   return {
     async chat(input: unknown): Promise<string> {
       const { message, history, certificateProduct } = milaMessageSchema.parse(input);
+      const certificateTopic = /\b(?:e[\s-]?(?:cpf|cnpj)|certificad[oa]s?)\b/i;
+      const priceQuestion = /pre[çc]o|valor|custa|quanto|tabela/i;
+      const lastAnswer = [...history].reverse().find(turn => turn.role === "assistant");
+      const certificateFollowup = /document|prazo|valid|v[ií]deo|renov|emiss|garant|\ba[13]\b/i;
+      const certificateContext = certificateProduct || certificateTopic.test(message)
+        || (lastAnswer && certificateTopic.test(lastAnswer.content)
+          && (priceQuestion.test(message) || certificateFollowup.test(message)));
+      if (!certificateContext && /whatsapp|falar com (?:um )?(?:atendente|humano)/i.test(message)) {
+        return "Fale com a equipe da MIL pelo WhatsApp: https://wa.me/5511964444343";
+      }
+      if (certificateContext) {
+        const offer = priceQuestion.test(message)
+          ? "O e-CPF custa R$ 180,00 e o e-CNPJ custa R$ 240,00. "
+          : "A MIL atende solicitações de emissão e renovação de e-CPF e e-CNPJ. ";
+        return `${offer}Confira a página oficial: https://milcontabilia.com.br/certificados\n\nA equipe confirma documentação, validade, prazos e condições da certificadora pelo WhatsApp: https://wa.me/5511964444343`;
+      }
       const startedAt = Date.now();
       try {
         const response = await generate(message, history, certificateProduct);
         if (!response) throw new Error("Empty response from provider");
-        const certificateContext = certificateProduct || [message, response, ...history.map(turn => turn.content)]
-          .some(text => /\b(?:e[-\s]?(?:cpf|cnpj)|certificad[oa]s?)\b/i.test(text));
-        const quotesCertificatePrice = certificateContext && /(?:R\s*\$\s*\d|\d[\d.,]*\s*(?:reais|BRL)\b)/i.test(response);
-        if (quotesCertificatePrice || /solicitar\s+(?:(?:um|o|seu)\s+)?certificado|bot[aã]o\s+(?:de\s+)?solicita[çc][aã]o\s+(?:de\s+)?certificado/i.test(response)) {
-          const offer = "O preço oficial está na vitrine de certificados (/certificados).";
-          return `${offer} Quer prosseguir com o atendimento por aqui? O formulário de contato na conversa permite registrar seu interesse com consentimento. A confirmação do modelo, da validade, da documentação e da emissão depende das condições da certificadora.`;
+        if (certificateTopic.test(response)) {
+          return "Para dúvidas sobre certificados, confira https://milcontabilia.com.br/certificados ou fale com a equipe pelo WhatsApp: https://wa.me/5511964444343";
         }
         return response;
       } catch (error) {

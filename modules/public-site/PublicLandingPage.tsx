@@ -164,7 +164,12 @@ function isValidBrazilianWhatsApp(value: string): boolean {
 }
 
 function formatMilaInline(text: string): ReactNode[] {
-  return text.split(/(\*\*[^*\n]+?\*\*|__[^_\n]+?__)/g).map((part, index) => {
+  return text.split(/(https:\/\/milcontabilia\.com\.br\/certificados|https:\/\/wa\.me\/5511964444343|\*\*[^*\n]+?\*\*|__[^_\n]+?__)/g).map((part, index) => {
+    if (part === "https://milcontabilia.com.br/certificados" || part === "https://wa.me/5511964444343") {
+      return <a key={index} href={part} className="font-semibold text-blue-800 underline">
+        {part.includes("wa.me") ? "Atendimento pelo WhatsApp" : "Catálogo oficial de certificados"}
+      </a>;
+    }
     const isBold = (part.startsWith("**") && part.endsWith("**"))
       || (part.startsWith("__") && part.endsWith("__"));
     return isBold

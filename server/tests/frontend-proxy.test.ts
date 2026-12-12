@@ -53,6 +53,8 @@ test("proxy preserva autenticação, webhook, status da API e healthcheck", { ti
 
   const health = await fetch(origin + "/health");
   assert.deepEqual(await health.json(), { ok: true });
+  const unknownPage = await fetch(origin + "/pagina-inexistente", { headers: { Accept: "text/html" } });
+  assert.equal(unknownPage.status, 404);
   const auth = await fetch(origin + "/api/auth/me", {
     headers: { Authorization: "Bearer fixture" },
   });

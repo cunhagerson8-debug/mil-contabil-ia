@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import type { PoolClient } from "pg";
 import { z } from "zod";
+import { commercialHeartbeatSeconds as intervalSeconds } from "../config/commercial-presence.js";
 import { withPlatformContext, type TenantContext } from "../db/withTenantContext.js";
 import { requireAuth, requireCommercialAuth } from "../middleware/requireAuth.js";
 import { requireRole } from "../middleware/requireRole.js";
@@ -12,7 +13,6 @@ const teamName = z.object({ name: z.string().trim().min(2).max(100) }).strict();
 const membership = z.object({ status: z.enum(["active", "blocked", "rejected"]) }).strict();
 const teamDecision = z.object({ status: z.enum(["approved", "rejected"]) }).strict();
 const heartbeat = z.object({ absent: z.boolean() }).strict();
-const intervalSeconds = Math.max(15, Math.min(120, Number(process.env.COMMERCIAL_HEARTBEAT_SECONDS) || 30));
 
 function route(fn: (req: Request, res: Response) => Promise<void>) {
   return (req: Request, res: Response, next: import("express").NextFunction) => {

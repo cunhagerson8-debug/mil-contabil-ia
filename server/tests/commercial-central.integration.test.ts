@@ -48,6 +48,8 @@ test("central: team approval and isolation, presence, financial eligibility, ide
     return path.includes(".csv")?res.text():res.json();
   }
   const {team:first}=await req(seller+"/teams",201,ta,"POST",{name:"Equipe Solar"});
+  assert.deepEqual(await req("/ready",200),{status:"ready"});
+  await req("/pagina-inexistente",404);
   const {team:other}=await req(seller+"/teams",201,tc,"POST",{name:"Equipe Lunar"});
   const {team:second}=await req(seller+"/teams",201,td,"POST",{name:"Equipe Norte"});
   await req(admin+"/teams/"+first.id,403,ta,"PATCH",{status:"approved"});
@@ -170,4 +172,37 @@ test("central: team approval and isolation, presence, financial eligibility, ide
   const soloLedger=await pg.query("SELECT amount_cents,leader_amount_cents FROM commercial_team_commissions WHERE sale_id=$1",[solo.id]);
   assert.deepEqual(soloLedger.rows,[{amount_cents:5000,leader_amount_cents:0}]);
   assert.equal((await req(seller+"/sales",200,tc)).sales[0].commission,5000);
+
+  const distributor=token(a,firm);
+  await req(seller+"/presence",200,distributor,"POST",{absent:false});
+  await req(seller+"/presence",200,tb,"POST",{absent:false});
+  await req(seller+"/presence",200,tc,"POST",{absent:false});
+  await req(seller+"/presence",200,td,"POST",{absent:true});
+  const distribution="/api/admin/commercial-leads/distribution";
+  await req(distribution,403,tb,"POST",{firmId:firm,limit:2});
+  const incoming=Array.from({length:4},()=>randomUUID());
+  for (const [index, requestId] of incoming.entries()) {
+    await req("/api/public/mila/leads",202,undefined,"POST",{
+      requestId, name:"Lead de rodízio", whatsapp:"1198765090"+index,
+      intent:"commercial_contact", origin:"mila", serviceInterest:"undecided", consent:true,
+    });
+  }
+  const batches=await Promise.all(incoming.slice(0,2).map(()=>req(distribution,200,ad,"POST",{firmId:firm,limit:2})));
+  assert.deepEqual(batches,[{assigned:2,available:2},{assigned:2,available:2}]);
+  const {rows: assigned}=await pg.query(`
+    SELECT l.id,l.seller_id,l.seller_firm_id,e.actor_id
+    FROM commercial_leads l JOIN commercial_lead_events e ON e.lead_id=l.id AND e.kind='assigned'
+    WHERE l.request_id=ANY($1::uuid[])`,[incoming]);
+  assert.equal(assigned.length,4);
+  assert.ok(assigned.every(row=>[a,b].includes(row.seller_id)&&row.seller_firm_id===firm&&row.actor_id===director));
+  assert.equal(assigned.filter(row=>row.seller_id===a).length,2);
+  assert.equal(assigned.filter(row=>row.seller_id===b).length,2);
+  const assignedLead=assigned[0];
+  await req("/api/admin/commercial-leads/"+assignedLead.id+"/assignment",200,ad,"PATCH",{sellerId:null});
+  assert.deepEqual(await req(distribution,200,ad,"POST",{firmId:firm,limit:2}),{assigned:0,available:2});
+  const {rows:[original]}=await pg.query("SELECT seller_id FROM commercial_leads WHERE id=$1",[lead.id]);
+  assert.equal(original.seller_id,b);
+  await req(seller+"/presence",204,distributor,"DELETE");
+  await req(seller+"/presence",204,tb,"DELETE");
+  assert.deepEqual(await req(distribution,200,ad,"POST",{firmId:firm,limit:2}),{assigned:0,available:0});
 });

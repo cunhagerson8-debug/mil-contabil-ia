@@ -11,6 +11,7 @@ import {
   type PublicCommercialLeadInput,
 } from "../validators/commercialLead.validators.js";
 import { ForbiddenError, NotFoundError, ServiceUnavailableError, ValidationError } from "../utils/errors.js";
+import { commercialHeartbeatSeconds } from "../config/commercial-presence.js";
 
 const CONSENT_VERSION = "mila-lead-v1";
 
@@ -150,9 +151,12 @@ export const commercialLeadService = {
   async sellers(ctx: TenantContext) {
     return withVerifiedAdmin(ctx, async client => {
       const result = await client.query(
-        `SELECT s.user_id AS id, u.full_name AS name
+        `SELECT s.user_id AS id, u.full_name AS name,
+            CASE WHEN u.role='commercial_seller' THEN s.firm_id END AS "firmId",
+            f.name AS "firmName"
           FROM commercial_lead_sellers s JOIN users u ON u.id = s.user_id AND u.firm_id = s.firm_id
-          WHERE s.active AND u.status = 'active' AND u.role IN ('firm_owner', 'accountant', 'commercial_seller')
+          JOIN firms f ON f.id=s.firm_id
+          WHERE s.active AND u.status = 'active' AND u.deleted_at IS NULL AND u.role IN ('firm_owner', 'accountant', 'commercial_seller')
           ORDER BY u.full_name, s.user_id`,
       );
       return { sellers: result.rows };
@@ -187,6 +191,45 @@ export const commercialLeadService = {
       );
       if (!rows[0]) throw new NotFoundError("Solicitação comercial", id);
       return toCommercialLeadDto(rows[0]);
+    });
+  },
+
+  async distribute(ctx: TenantContext, firmId: string, limit: number) {
+    return withVerifiedAdmin(ctx, async client => {
+      // The public queue is global, so serialize distribution across offices.
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('mil:commercial-distribution', 0))");
+      const { rows: sellers } = await client.query<{ id: string; load: number }>(`
+        SELECT s.user_id AS id,
+          (SELECT count(*)::int FROM commercial_leads l WHERE l.seller_id=s.user_id
+            AND l.seller_firm_id=s.firm_id AND l.status NOT IN ('converted','closed','lost')) AS load
+        FROM commercial_lead_sellers s JOIN users u ON u.id=s.user_id AND u.firm_id=s.firm_id
+        WHERE s.firm_id=$1 AND s.active AND u.status='active' AND u.role='commercial_seller'
+          AND u.deleted_at IS NULL AND EXISTS (
+            SELECT 1 FROM commercial_presence p WHERE p.seller_id=s.user_id AND p.firm_id=s.firm_id
+              AND p.session_version=u.session_version AND p.ended_at IS NULL AND NOT p.absent
+              AND p.last_seen_at >= statement_timestamp()-make_interval(secs=>$2::int*3))
+        ORDER BY (SELECT max(e.created_at) FROM commercial_lead_events e
+          WHERE e.kind='assigned' AND e.next_value=s.user_id::text) NULLS FIRST, s.user_id
+        FOR SHARE OF s,u`, [firmId, commercialHeartbeatSeconds]);
+      if (!sellers.length) return { assigned: 0, available: 0 };
+
+      const { rows: leads } = await client.query<{ id: string }>(`
+        SELECT l.id FROM commercial_leads l WHERE l.seller_id IS NULL
+          AND l.status IN ('new','waiting')
+          AND l.origin IN ('institutional_site','certificates_page','mila','campaign')
+          AND NOT EXISTS (SELECT 1 FROM commercial_lead_events e
+            WHERE e.lead_id=l.id AND e.kind='assigned' AND e.next_value IS NOT NULL)
+        ORDER BY l.created_at,l.id LIMIT $1 FOR UPDATE OF l SKIP LOCKED`, [limit]);
+
+      for (const lead of leads) {
+        const seller = sellers.reduce((next, item) => item.load < next.load ? item : next);
+        await client.query(`UPDATE commercial_leads SET seller_id=$2, seller_firm_id=$3,
+          updated_by=$4, updated_at=clock_timestamp() WHERE id=$1`, [lead.id, seller.id, firmId, ctx.userId]);
+        seller.load++;
+        sellers.splice(sellers.indexOf(seller), 1);
+        sellers.push(seller);
+      }
+      return { assigned: leads.length, available: sellers.length };
     });
   },
 

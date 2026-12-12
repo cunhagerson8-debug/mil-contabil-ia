@@ -56,9 +56,11 @@ function proxy(req, res) {
 
 app.use("/api", proxy);
 app.get("/health", proxy);
+app.get("/ready", proxy);
 app.use(express.static(dist));
-app.get("*", (req, res) => {
+app.get(["/", "/certificados"], (req, res) => {
   if (req.accepts("html")) res.sendFile(join(dist, "index.html"));
   else res.sendStatus(404);
 });
+app.use((_req, res) => res.sendStatus(404));
 const server = app.listen(port, "0.0.0.0", () => console.log("Frontend MIL ouvindo na porta", server.address().port));
