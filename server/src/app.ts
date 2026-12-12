@@ -1,3 +1,4 @@
+import { recruitment } from "./routes/recruitment.routes.js";
 import { adminCentralRouter, sellerCentralRouter } from "./routes/commercialCentral.routes.js";
 import { adminSellerRouter, sellerProfileRouter } from "./routes/commercialSeller.routes.js";
 // =============================================================================
@@ -78,6 +79,7 @@ export function createApp(): Application {
   app.use("/api/public/mila/leads", publicCommercialLeadRouter);
   app.use("/api/admin/commercial-central", adminCentralRouter);
   app.use("/api/seller/commercial-central", sellerCentralRouter);
+  app.use("/api", recruitment);
   app.use("/api/admin/sellers", adminSellerRouter);
   app.use("/api/admin/commercial-leads", adminCommercialLeadRouter);
   app.use("/api/seller/commercial-leads", sellerCommercialLeadRouter);

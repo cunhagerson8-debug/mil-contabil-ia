@@ -1,3 +1,4 @@
+import { RecruiterPanel } from "./Recruitment";
 import { apiRequest } from "../../services/apiClient";
 import { SellerCommercialCentral } from "./CommercialCentralPanels";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -103,6 +104,7 @@ export default function SellerWorkspace() {
           </a>}
           <p className="mt-3 text-sm text-blue-100">O sistema registra o último acesso e os contatos comerciais realizados.</p>
         </section>
+        <RecruiterPanel />
         {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-rose-800">{error}</p>}
         <section className="space-y-4 rounded-xl border bg-white p-4 sm:p-5">
           <header className="flex flex-wrap items-center justify-between gap-3">

@@ -15,9 +15,9 @@ test("commercial and billing routes remain mounted once", () => {
   }
 });
 
-test("consolidated migrations 001-046 are present exactly once", () => {
+test("consolidated migrations 001-047 are present exactly once", () => {
   const files = readdirSync(new URL("../../database/migrations/", import.meta.url));
-  for (let id = 1; id <= 46; id++) {
+  for (let id = 1; id <= 47; id++) {
     const prefix = String(id).padStart(3, "0") + "_";
     assert.equal(files.filter(f => f.startsWith(prefix) && f.endsWith(".sql")).length, 1, prefix);
   }

@@ -1,3 +1,4 @@
+import { RecruitmentReview } from "./Recruitment";
 import { useEffect, useState, type FormEvent } from "react";
 import { sellersApi, whatsappLink, type ManagedSeller } from "../../services/commercialSellersApi";
 import { leadIntentLabels } from "../../services/publicCommercialLeadApi";
@@ -18,7 +19,7 @@ export default function CommercialSellersPanel() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [showForm, setShowForm] = useState(false);
-  const [invitation, setInvitation] = useState<{ url: string; expiresAt: string }>();
+  const [invitation, setInvitation] = useState<{ url: string; recipient?: string; expiresAt: string }>();
   const [detail, setDetail] = useState<Awaited<ReturnType<typeof sellersApi.detail>>>();
 
   useEffect(() => {
@@ -47,8 +48,8 @@ export default function CommercialSellersPanel() {
     finally { setBusy(false); }
   }
 
-  function showInvitation(next: { token: string; expiresAt: string }) {
-    setInvitation({ url: window.location.origin + "/#/convite?token=" + encodeURIComponent(next.token), expiresAt: next.expiresAt });
+  function showInvitation(next: { token: string; expiresAt: string }, recipient?: string) {
+    setInvitation({ recipient, url: window.location.origin + "/#/convite?token=" + encodeURIComponent(next.token), expiresAt: next.expiresAt });
   }
 
   async function create(event: FormEvent<HTMLFormElement>) {
@@ -83,12 +84,18 @@ export default function CommercialSellersPanel() {
         <label className="grid gap-1 sm:col-span-2">Observações administrativas<textarea className={field} name="notes" maxLength={1000} /></label>
         <button disabled={busy} className={button}>Cadastrar e gerar convite</button>
       </form>}
-      {invitation && <section className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-4">
+      {invitation && <section id="seller-invitation" className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-4">
         <h3 className="font-bold">Convite de uso único</h3>
+        {invitation.recipient && <p className="break-all font-semibold">{invitation.recipient}</p>}
         <p className="text-sm">Expira em {date(invitation.expiresAt)}. Envie pelo canal privado do colaborador.</p>
         <label className="grid gap-1 text-sm">Link do convite<input className={field} readOnly value={invitation.url} onFocus={event => event.target.select()} /></label>
         <button type="button" className="text-sm font-semibold text-blue-800" onClick={() => setInvitation(undefined)}>Ocultar convite</button>
       </section>}
+      <RecruitmentReview onApproved={(next, recipient) => {
+        showInvitation(next, recipient);
+        setRefresh(value => value + 1);
+        requestAnimationFrame(() => document.getElementById("seller-invitation")?.scrollIntoView({block:"center"}));
+      }}/>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="grid gap-1">Buscar por nome ou e-mail<input className={field} value={search} maxLength={120} onChange={event => setSearch(event.target.value)} /></label>
         <label className="grid gap-1">Situação<select className={field} value={status} onChange={event => setStatus(event.target.value as typeof status)}>

@@ -37,28 +37,30 @@ async function lockAccount(client: PoolClient, id: string) {
   return rows[0];
 }
 
+export async function createSellerInTransaction(client: PoolClient, actor: string, input: z.infer<typeof sellerInput>) {
+  const firm = await client.query("SELECT id FROM firms WHERE id = $1 AND deleted_at IS NULL", [input.firmId]);
+  if (!firm.rowCount) throw new NotFoundError("Escritório", input.firmId);
+  if (await userRepository.findByEmailAnyFirm(client, input.email)) {
+    throw new ConflictError("Já existe uma conta com este e-mail.");
+  }
+  const credentials = createInvitationCredentials();
+  const user = await userManagementRepository.invite(client, {
+    ...input, role: "commercial_seller", invitedBy: actor,
+    tokenHash: credentials.tokenHash, expiresAt: credentials.expiresAt,
+  });
+  await client.query("UPDATE users SET phone = $2 WHERE id = $1", [user.id, input.whatsapp]);
+  await client.query(
+    "INSERT INTO commercial_lead_sellers(user_id, firm_id, admin_notes) VALUES ($1, $2, $3)",
+    [user.id, input.firmId, input.notes || null],
+  );
+  await audit(client, user.id, actor, "created");
+  await audit(client, user.id, actor, "invited");
+  return { id: user.id, invitation: { token: credentials.token, expiresAt: credentials.expiresAt } };
+}
+
 export const commercialSellerService = {
   async create(ctx: TenantContext, input: z.infer<typeof sellerInput>) {
-    return withVerifiedAdmin(ctx, async client => {
-      const firm = await client.query("SELECT id FROM firms WHERE id = $1 AND deleted_at IS NULL", [input.firmId]);
-      if (!firm.rowCount) throw new NotFoundError("Escritório", input.firmId);
-      if (await userRepository.findByEmailAnyFirm(client, input.email)) {
-        throw new ConflictError("Já existe uma conta com este e-mail.");
-      }
-      const credentials = createInvitationCredentials();
-      const user = await userManagementRepository.invite(client, {
-        ...input, role: "commercial_seller", invitedBy: ctx.userId,
-        tokenHash: credentials.tokenHash, expiresAt: credentials.expiresAt,
-      });
-      await client.query("UPDATE users SET phone = $2 WHERE id = $1", [user.id, input.whatsapp]);
-      await client.query(
-        "INSERT INTO commercial_lead_sellers(user_id, firm_id, admin_notes) VALUES ($1, $2, $3)",
-        [user.id, input.firmId, input.notes || null],
-      );
-      await audit(client, user.id, ctx.userId, "created");
-      await audit(client, user.id, ctx.userId, "invited");
-      return { id: user.id, invitation: { token: credentials.token, expiresAt: credentials.expiresAt } };
-    });
+    return withVerifiedAdmin(ctx, client => createSellerInTransaction(client, ctx.userId, input));
   },
 
   async list(ctx: TenantContext, { search, status }: z.infer<typeof sellerFilters>) {
@@ -96,6 +98,7 @@ export const commercialSellerService = {
       if (account.status === "deactivated") throw new ConflictError("A conta está desativada.");
       await client.query("UPDATE users SET status = $2, session_version = session_version + 1, updated_at = now() WHERE id = $1", [id, status]);
       await client.query("UPDATE commercial_lead_sellers SET active = $2 WHERE user_id = $1", [id, enabled]);
+      if (!enabled) await client.query("UPDATE commercial_recruitment_links SET revoked_at=now() WHERE recruiter_id=$1 AND revoked_at IS NULL", [id]);
       await audit(client, id, ctx.userId, enabled ? "reactivated" : "blocked");
       return { status };
     });

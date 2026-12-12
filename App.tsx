@@ -1,3 +1,4 @@
+import { RecruitmentForm } from "./modules/comercial/Recruitment";
 import SellerWorkspace from "./modules/comercial/SellerWorkspace";
 import React, { useState, useMemo, useEffect } from "react";
 import {
@@ -1093,6 +1094,16 @@ function AppGate() {
   const [passwordResetToken, setPasswordResetToken] = useState<string | null>(INITIAL_PASSWORD_RESET_TOKEN);
   const [notice, setNotice] = useState<string | null>(null);
   const [showLogin, setShowLogin] = useState(INITIAL_INVITE_TOKEN !== null);
+
+  const [hash, setHash] = useState(window.location.hash);
+  useEffect(() => {
+    const update = () => setHash(window.location.hash);
+    window.addEventListener("hashchange", update);
+    return () => window.removeEventListener("hashchange", update);
+  }, []);
+  if (hash.startsWith("#/recrutamento/")) {
+    return <RecruitmentForm key={hash} code={hash.slice("#/recrutamento/".length)} />;
+  }
 
   if (inviteToken !== null) {
     return (
