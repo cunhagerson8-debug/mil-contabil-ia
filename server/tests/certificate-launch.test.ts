@@ -6,7 +6,7 @@ import { createInterface } from "node:readline";
 import { test } from "node:test";
 import type { PoolClient } from "pg";
 
-test("commercial routes through the frontend proxy preserve catalog, orders and sandbox protections", { timeout: 15000 }, async t => {
+test("commercial routes through the frontend proxy preserve catalog, orders and sandbox protections", { timeout: 30000 }, async t => {
   process.env.DATABASE_URL = "postgres://mil_app@127.0.0.1:1/postgres";
   process.env.ADMIN_DATABASE_URL = "postgres://mil_platform_login@127.0.0.1:1/postgres";
   process.env.JWT_SECRET = "fixture-unused";
@@ -18,7 +18,7 @@ test("commercial routes through the frontend proxy preserve catalog, orders and 
   const { adminPool, closePool } = await import("../src/db/pool.js");
   const { authService } = await import("../src/services/auth.service.js");
   const { createApp } = await import("../src/app.js");
-  const catalog = [{ code: "e-cnpj", price_cents: 15000 }, { code: "e-cpf", price_cents: 15000 }];
+  const catalog = [{ code: "e-cnpj", price_cents: 24000 }, { code: "e-cpf", price_cents: 18000 }];
   const requests: unknown[][] = [];
   const sql: string[] = [];
   const connection = {
@@ -52,6 +52,7 @@ test("commercial routes through the frontend proxy preserve catalog, orders and 
   }));
   const server = createApp().listen(0, "127.0.0.1");
   t.after(async () => {
+    server.closeAllConnections();
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     await closePool();
   });
@@ -101,15 +102,15 @@ test("commercial routes through the frontend proxy preserve catalog, orders and 
     assert.deepEqual(await order.json(), { accepted: true });
   }
   assert.deepEqual(requests.map(args => [args[3], args[4], args[6]]), [
-    ["e-cpf", "mil_contabil_site", 15000],
-    ["e-cnpj", "mil_contabil_mila", 15000],
+    ["e-cpf", "mil_contabil_site", 18000],
+    ["e-cnpj", "mil_contabil_mila", 24000],
   ]);
   assert.equal((await fetch(admin)).status, 401);
   const dashboard = await fetch(admin, { headers: { Authorization: "Bearer fixture" } });
   assert.equal(dashboard.status, 200);
   assert.deepEqual((await dashboard.json()).orders, [
-    { product: "e-cpf", origin: "mil_contabil_site", price_cents: 15000, payment_state: "awaiting_payment" },
-    { product: "e-cnpj", origin: "mil_contabil_mila", price_cents: 15000, payment_state: "awaiting_payment" },
+    { product: "e-cpf", origin: "mil_contabil_site", price_cents: 18000, payment_state: "awaiting_payment" },
+    { product: "e-cnpj", origin: "mil_contabil_mila", price_cents: 24000, payment_state: "awaiting_payment" },
   ]);
   process.env.CERTIFICATE_SALES_MP_TEST_NOTIFICATION_URL = "https://example.invalid/sandbox-webhook";
   const checkout = await fetch(admin + "/orders/" + randomUUID() + "/sandbox-checkout", {

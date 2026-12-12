@@ -54,7 +54,7 @@ export function CertificateOrderForm({ initialProduct, origin, price }: {
       const response = await fetch(`${apiBase}/api/public/certificate-sales/orders`, {
         method: "POST", credentials: "omit", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          ...attempt.current, product, origin, name: data.get("name"), email: data.get("email"),
+          ...attempt.current, product, origin, quotedPriceCents: price, name: data.get("name"), email: data.get("email"),
           whatsapp: data.get("whatsapp"), leadOrigin: origin === "mil_contabil_site" ? leadSiteOrigin("certificates_page") : "mila",
           partner: partner.trim() || undefined, consent: data.get("consent") === "on",
         }),
@@ -111,11 +111,12 @@ export function CertificateHighlight() {
   );
 }
 
-export default function CertificateSales({ onContact, onContract, milaLoading, catalog }: {
+export default function CertificateSales({ onContact, onContract, milaLoading, catalog, whatsappUrl }: {
   onContact: (intent: CertificateContactIntent, product?: CertificateProduct) => void;
   onContract: (productLabel: MilaCertificateProduct) => void;
   milaLoading: boolean;
   catalog: CertificateCatalog | null;
+  whatsappUrl: string | null;
 }) {
   const [product, setProduct] = useState<CertificateProduct | null>(() => {
     const code = new URLSearchParams(window.location.search).get("produto");
@@ -185,8 +186,8 @@ export default function CertificateSales({ onContact, onContract, milaLoading, c
           <h2 id="certificate-process" className="text-2xl font-bold">Como funciona o atendimento</h2>
           <ol className="grid gap-5 text-slate-200 md:grid-cols-3">
             <li><span className="block font-bold text-amber-200">Solicitação</span> Escolha e-CPF ou e-CNPJ e informe seu contato.</li>
-            <li><span className="block font-bold text-amber-200">Documentação e validação</span> A equipe informa os documentos necessários e orienta a validação da identidade.</li>
-            <li><span className="block font-bold text-amber-200">Emissão ou renovação</span> A equipe confirma as próximas etapas conforme a certificadora.</li>
+            <li><span className="block font-bold text-amber-200">Primeira emissão por videoconferência</span> A equipe confirma se a certificadora permite a validação por vídeo no seu caso e orienta sobre os documentos.</li>
+            <li><span className="block font-bold text-amber-200">Renovação simplificada</span> A equipe verifica se seu certificado atende às condições da certificadora para simplificar a renovação.</li>
           </ol>
           <p className="flex items-start gap-3 text-sm text-slate-200">
             <FileCheck2 aria-hidden="true" size={20} className="shrink-0 text-amber-300" />
@@ -199,6 +200,12 @@ export default function CertificateSales({ onContact, onContract, milaLoading, c
             <button type="button" aria-haspopup="dialog" onClick={() => onContact("consultation")} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-blue-300 px-5 py-3 font-bold text-white hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-300">
               <Headset aria-hidden="true" size={18} /> Falar com um consultor
             </button>
+            {whatsappUrl && <a href={whatsappUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center justify-center rounded-xl border border-blue-300 px-5 py-3 font-bold text-white hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-300">
+              Atendimento por WhatsApp
+            </a>}
+            <a href="/#contato" className="inline-flex min-h-11 items-center justify-center rounded-xl px-5 py-3 font-bold text-blue-100 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-amber-300">
+              Solicitar demonstração da plataforma
+            </a>
           </div>
         </section>
       </div>

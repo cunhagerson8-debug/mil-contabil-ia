@@ -81,7 +81,10 @@ sellerCentralRouter.get("/teams/:id", route(async (req,res) => {
   res.json(await seller(ctx, async (client,firm) => {
     await teamOwner(client,id,ctx,firm);
     const { rows: members } = await client.query(
-      "SELECT m.seller_id AS id,u.full_name AS name,m.status,count(l.id)::int AS leads,count(l.id) FILTER (WHERE l.status='converted')::int AS sales FROM commercial_team_members m JOIN users u ON u.id=m.seller_id LEFT JOIN commercial_leads l ON l.seller_id=m.seller_id AND l.seller_firm_id=m.firm_id WHERE m.team_id=$1 GROUP BY m.seller_id,u.full_name,m.status ORDER BY u.full_name", [id]);
+      `SELECT m.seller_id AS id,u.full_name AS name,m.status,
+        (SELECT count(*)::int FROM commercial_leads l WHERE l.seller_id=m.seller_id AND l.seller_firm_id=m.firm_id) AS leads,
+        (SELECT count(*)::int FROM commercial_team_sales s WHERE s.team_id=m.team_id AND s.seller_id=m.seller_id) AS sales
+      FROM commercial_team_members m JOIN users u ON u.id=m.seller_id WHERE m.team_id=$1 ORDER BY u.full_name`, [id]);
     const { rows: leads } = await client.query(
       "SELECT l.id,l.name,l.status,l.seller_id AS seller FROM commercial_leads l WHERE l.seller_firm_id=$2 AND (l.seller_id=$3 OR EXISTS(SELECT 1 FROM commercial_team_members m WHERE m.team_id=$1 AND m.seller_id=l.seller_id AND m.status='active')) ORDER BY l.created_at DESC LIMIT 100", [id,firm,ctx.userId]);
     const { rows: [totals] } = await client.query(
@@ -196,6 +199,28 @@ const reportFilters=z.object({
   team:z.uuid().optional(), leader:z.uuid().optional(), seller:z.uuid().optional(),
   product:z.enum(["e-cpf","e-cnpj","mil_contabil_ia"]).optional(), from:z.iso.date().optional(), to:z.iso.date().optional(),
 }).strict().refine(q=>!q.from||!q.to||q.from<=q.to);
+type ReportFilters = z.infer<typeof reportFilters>;
+const reportParams = (filters: ReportFilters) => [
+  filters.team ?? null, filters.leader ?? null, filters.seller ?? null,
+  filters.product ?? null, filters.from ?? null, filters.to ?? null,
+];
+const sellerScope = `
+  ($1::uuid IS NULL OR s.team_id=$1)
+  AND ($2::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM commercial_teams t WHERE t.id=s.team_id AND t.leader_id=$2
+  ))
+  AND ($3::uuid IS NULL OR s.seller_id=$3)`;
+const dateScope = (alias: "s" | "o") => `
+  ($4::text IS NULL OR ${alias}.product=$4)
+  AND ($5::date IS NULL OR ${alias}.created_at >= ($5::date::timestamp AT TIME ZONE 'America/Sao_Paulo'))
+  AND ($6::date IS NULL OR ${alias}.created_at < (($6::date+1)::timestamp AT TIME ZONE 'America/Sao_Paulo'))`;
+const customerScope = `
+  FROM certificate_sale_orders o
+  WHERE ${dateScope("o")}
+  AND (($1::uuid IS NULL AND $2::uuid IS NULL AND $3::uuid IS NULL) OR EXISTS (
+    SELECT 1 FROM commercial_team_sales s WHERE s.order_id=o.id AND ${sellerScope}
+  ))`;
+
 async function report(client: PoolClient, filters:z.infer<typeof reportFilters>) {
   const {rows:[result]}=await client.query(`
     WITH teams AS (
@@ -203,7 +228,7 @@ async function report(client: PoolClient, filters:z.infer<typeof reportFilters>)
         t.status='approved' AND EXISTS(SELECT 1 FROM users u JOIN commercial_lead_sellers s ON s.user_id=u.id WHERE u.id=t.leader_id AND u.status='active' AND u.deleted_at IS NULL AND s.active) AS active_leader
       FROM commercial_teams t WHERE ($1::uuid IS NULL OR t.id=$1) AND ($2::uuid IS NULL OR t.leader_id=$2)
     ), sellers AS (
-      SELECT s.user_id,u.full_name, CASE
+      SELECT s.user_id,u.full_name,(s.active AND u.status='active') AS active, CASE
        WHEN NOT s.active OR u.status <> 'active' THEN 'offline'
        WHEN EXISTS(SELECT 1 FROM commercial_presence p WHERE p.seller_id=s.user_id AND p.session_version=u.session_version AND p.ended_at IS NULL AND NOT p.absent AND p.last_seen_at>=now()-make_interval(secs=>$7::int*3)) THEN 'online'
        WHEN EXISTS(SELECT 1 FROM commercial_presence p WHERE p.seller_id=s.user_id AND p.session_version=u.session_version AND p.ended_at IS NULL AND p.last_seen_at>=now()-make_interval(secs=>$7::int*3)) THEN 'absent'
@@ -219,18 +244,17 @@ async function report(client: PoolClient, filters:z.infer<typeof reportFilters>)
        AND ($5::date IS NULL OR l.created_at >= ($5::date::timestamp AT TIME ZONE 'America/Sao_Paulo'))
        AND ($6::date IS NULL OR l.created_at < (($6::date+1)::timestamp AT TIME ZONE 'America/Sao_Paulo'))
     ), sales AS (
-      SELECT s.*,o.payment_state,o.issuance_state,c.status AS commission_status,c.amount_cents AS commission_amount
+      SELECT s.*,o.payment_state,o.issuance_state,c.status AS commission_status,
+        c.amount_cents + c.leader_amount_cents AS commission_amount
       FROM commercial_team_sales s JOIN certificate_sale_orders o ON o.id=s.order_id
       LEFT JOIN commercial_team_commissions c ON c.sale_id=s.id
-      WHERE (($1::uuid IS NULL AND $2::uuid IS NULL) OR s.team_id IN (SELECT id FROM teams))
-       AND ($3::uuid IS NULL OR s.seller_id=$3)
-       AND ($4::text IS NULL OR s.product=$4)
-       AND ($5::date IS NULL OR s.created_at >= ($5::date::timestamp AT TIME ZONE 'America/Sao_Paulo'))
-       AND ($6::date IS NULL OR s.created_at < (($6::date+1)::timestamp AT TIME ZONE 'America/Sao_Paulo'))
+      WHERE ${sellerScope} AND ${dateScope("s")}
     )
     SELECT (SELECT count(*)::int FROM teams) AS teams,
       (SELECT count(*)::int FROM teams WHERE active_leader) AS leaders,
       (SELECT count(*)::int FROM sellers) AS sellers,
+      (SELECT count(*)::int FROM sellers WHERE active) AS "activeSellers",
+      (SELECT count(DISTINCT o.customer_id)::int ${customerScope}) AS customers,
       (SELECT count(*)::int FROM sellers WHERE presence='online') AS online,
       (SELECT count(*)::int FROM sellers WHERE presence='absent') AS absent,
       (SELECT count(*)::int FROM sellers WHERE presence='offline') AS offline,
@@ -243,13 +267,23 @@ async function report(client: PoolClient, filters:z.infer<typeof reportFilters>)
       (SELECT coalesce(sum(commission_amount) FILTER(WHERE commission_status='approved' AND payment_state='paid'),0)::text FROM sales) AS approved,
       (SELECT coalesce(sum(commission_amount) FILTER(WHERE commission_status='paid'),0)::text FROM sales) AS paid,
       (SELECT coalesce(json_agg(sellers ORDER BY full_name),'[]') FROM sellers) AS availability
-  `,[filters.team??null,filters.leader??null,filters.seller??null,filters.product??null,filters.from??null,filters.to??null,intervalSeconds]);
+  `,[...reportParams(filters),intervalSeconds]);
   return result;
 }
 
 adminCentralRouter.get("/report",route(async(req,res)=>{
   const filters=reportFilters.parse(req.query);
   res.json(await withVerifiedAdmin(req.tenantContext!,client=>report(client,filters),true));
+}));
+adminCentralRouter.get("/customers",route(async(req,res)=>{
+  const filters=reportFilters.parse(req.query);
+  res.json(await withVerifiedAdmin(req.tenantContext!,async client=>({customers:(await client.query(`
+    SELECT c.id,c.name,customer_orders.orders,customer_orders."lastOrderAt"
+    FROM certificate_sale_customers c JOIN (
+      SELECT o.customer_id,count(*)::int AS orders,max(o.created_at) AS "lastOrderAt"
+      ${customerScope} GROUP BY o.customer_id
+    ) customer_orders ON customer_orders.customer_id=c.id
+    ORDER BY customer_orders."lastOrderAt" DESC,c.id LIMIT 50`,reportParams(filters))).rows}),true));
 }));
 adminCentralRouter.get("/report.csv",route(async(req,res)=>{
   const filters=reportFilters.parse(req.query);
@@ -259,8 +293,8 @@ adminCentralRouter.get("/report.csv",route(async(req,res)=>{
 const ruleInput=z.object({
   sellerId:uuid,product:z.enum(["e-cpf","e-cnpj","mil_contabil_ia"]),fixedCents:z.int().min(1).max(100000000).optional(),
   rateBasisPoints:z.int().min(1).max(10000).optional(), enabled:z.boolean(), recurring:z.boolean().default(false),
-}).strict().refine(r=>(r.fixedCents===undefined)!==(r.rateBasisPoints===undefined)
-  && (r.product==="mil_contabil_ia" ? r.rateBasisPoints!==undefined&&!r.enabled : !r.recurring));
+}).strict().refine(r=>r.product==="mil_contabil_ia" && r.rateBasisPoints!==undefined
+  && r.fixedCents===undefined && !r.enabled);
 adminCentralRouter.post("/rules",route(async(req,res)=>{
   const ctx=req.tenantContext!,r=ruleInput.parse(req.body);
   const result=await withVerifiedAdmin(ctx,async client=>{
@@ -284,10 +318,16 @@ adminCentralRouter.post("/sales",route(async(req,res)=>{
       WHERE l.id=$1 AND u.role='commercial_seller' AND u.deleted_at IS NULL AND o.price_cents>0
       AND o.issuance_state<>'cancelled' AND o.payment_state<>'reversed' FOR UPDATE OF l,o`,[leadId,orderId]);
     if(!match) throw new ConflictError("O pedido e o lead devem ter produto, contato e responsável compatíveis.");
-    const {rows:[sale]}=await client.query(`INSERT INTO commercial_team_sales(lead_id,order_id,seller_id,firm_id,product,amount_cents,rule_id,team_id,actor_id)
-      SELECT $1,$2,$3,$4,$5,$6,(SELECT CASE WHEN enabled THEN id END FROM commercial_commission_rules WHERE seller_id=$3 AND product=$5 ORDER BY created_at DESC,id DESC LIMIT 1),
-      coalesce((SELECT team_id FROM commercial_team_members m JOIN commercial_teams t ON t.id=m.team_id WHERE m.seller_id=$3 AND m.status='active' AND t.status='approved'),
-      (SELECT id FROM commercial_teams WHERE leader_id=$3 AND status='approved')),$7 RETURNING id`,
+    const {rows:[sale]}=await client.query(`INSERT INTO commercial_team_sales
+      (lead_id,order_id,seller_id,firm_id,product,amount_cents,team_id,commission_leader_id,actor_id)
+      SELECT $1,$2,$3,$4,$5,$6,t.id,NULLIF(t.leader_id,$3),$7
+      FROM (SELECT 1) AS entry
+      LEFT JOIN LATERAL (
+        SELECT t.id,t.leader_id FROM commercial_teams t
+        LEFT JOIN commercial_team_members m ON m.team_id=t.id AND m.firm_id=t.firm_id AND m.seller_id=$3 AND m.status='active'
+        WHERE t.firm_id=$4 AND t.status='approved' AND (m.seller_id IS NOT NULL OR t.leader_id=$3)
+        ORDER BY (m.seller_id IS NOT NULL) DESC LIMIT 1
+      ) t ON true RETURNING id`,
       [leadId,orderId,match.seller_id,match.seller_firm_id,match.product,match.price_cents,ctx.userId]);
     await client.query("INSERT INTO commercial_financial_events(sale_id,kind,actor_id) VALUES ($1,'sale_registered',$2)",[sale.id,ctx.userId]);
     return sale;
@@ -295,11 +335,16 @@ adminCentralRouter.post("/sales",route(async(req,res)=>{
   res.status(201).json({sale});
 }));
 adminCentralRouter.get("/sales",route(async(req,res)=>{
+  const filters=reportFilters.parse(req.query);
   res.json(await withVerifiedAdmin(req.tenantContext!,async client=>({sales:(await client.query(`
     SELECT s.id,s.order_id AS "orderId",s.product,s.amount_cents AS amount,u.full_name AS seller,c.amount_cents AS commission,c.status,
+      c.leader_amount_cents AS "leaderCommission",leader.full_name AS "commissionLeader",
       o.payment_state AS payment,o.issuance_state AS issuance
     FROM commercial_team_sales s JOIN users u ON u.id=s.seller_id JOIN certificate_sale_orders o ON o.id=s.order_id
-    LEFT JOIN commercial_team_commissions c ON c.sale_id=s.id ORDER BY s.created_at DESC LIMIT 100`)).rows}),true));
+    LEFT JOIN users leader ON leader.id=s.commission_leader_id
+    LEFT JOIN commercial_team_commissions c ON c.sale_id=s.id
+    WHERE ${sellerScope} AND ${dateScope("s")}
+    ORDER BY s.created_at DESC LIMIT 100`,reportParams(filters))).rows}),true));
 }));
 adminCentralRouter.post("/sales/:id/commission",route(async(req,res)=>{
   const ctx=req.tenantContext!,id=uuid.parse(req.params.id);
@@ -322,10 +367,13 @@ adminCentralRouter.post("/sales/:id/commission",route(async(req,res)=>{
 sellerCentralRouter.get("/sales",route(async(req,res)=>{
   const ctx=req.tenantContext!;
   res.json(await seller(ctx,async(client,firm)=>({sales:(await client.query(`
-    SELECT s.id,s.product,s.amount_cents AS amount,c.amount_cents AS commission,c.status,
+    SELECT s.id,s.product,s.amount_cents AS amount,
+      CASE WHEN s.seller_id=$1 THEN c.amount_cents ELSE c.leader_amount_cents END AS commission,c.status,
+      (s.seller_id<>$1) AS "leadershipCommission",
       o.payment_state AS payment,o.issuance_state AS issuance
     FROM commercial_team_sales s JOIN certificate_sale_orders o ON o.id=s.order_id
-    LEFT JOIN commercial_team_commissions c ON c.sale_id=s.id WHERE s.seller_id=$1 AND s.firm_id=$2
+    LEFT JOIN commercial_team_commissions c ON c.sale_id=s.id
+    WHERE s.firm_id=$2 AND (s.seller_id=$1 OR (s.commission_leader_id=$1 AND c.leader_amount_cents>0))
     ORDER BY s.created_at DESC LIMIT 100`,[ctx.userId,firm])).rows})));
 }));
 

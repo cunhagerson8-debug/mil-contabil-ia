@@ -11,6 +11,7 @@ export const orderInput = z.object({
   requestId: z.uuid(),
   accessKey: z.string().regex(/^[a-f0-9]{64}$/),
   product: certificateProduct,
+  quotedPriceCents: z.int().positive().max(100000000).optional(),
   origin: z.enum(["mil_contabil_site", "mil_contabil_mila"]),
   partner: partnerCode.optional(),
   leadOrigin: z.enum(["certificates_page", "mila", "campaign"]).optional(),
@@ -54,9 +55,12 @@ export async function createCertificateOrder(client: PoolClient, input: z.infer<
   )).rows[0]?.id;
   if (input.partner && !partner) throw new ValidationError("Indicação de parceiro inválida.");
   const { rows: [product] } = await client.query(
-    "SELECT price_cents FROM certificate_sale_products WHERE code = $1", [input.product],
+    "SELECT price_cents FROM certificate_sale_products WHERE code = $1 FOR SHARE", [input.product],
   );
   if (!product) throw new NotFoundError("Produto", input.product);
+  if (input.quotedPriceCents !== undefined && input.quotedPriceCents !== product.price_cents) {
+    throw new ConflictError("O preço do catálogo mudou. Reabra a página de certificados para conferir o valor atualizado.");
+  }
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 1))", [input.email]);
   const { rows: [customer] } = await client.query(
     `INSERT INTO certificate_sale_customers (email, name) VALUES ($1, $2)

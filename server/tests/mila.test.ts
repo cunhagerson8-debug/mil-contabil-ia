@@ -72,7 +72,12 @@ for (const product of ["e-CPF", "e-CNPJ"] as const) {
     const history: Array<{ role: "user" | "assistant"; content: string }> = [];
     for (const message of ["Quero contratar.", "Preciso assinar documentos. O preço muda se for A3?", "Como deixo meu interesse?"]) {
       const response = await milaService.chat({ message, history, certificateProduct: product });
-      assert.equal(response, replies[history.length / 2]);
+      if (history.length < 4) {
+        assert.match(response, /vitrine de certificados \(\/certificados\)/);
+        assert.doesNotMatch(response, /R\$\s*\d/);
+      } else {
+        assert.equal(response, replies[history.length / 2]);
+      }
       history.push({ role: "user", content: message }, { role: "assistant", content: response });
     }
     assert.equal(turn, replies.length);

@@ -161,6 +161,14 @@ test("isolated HTTP: catalog, site and Mila orders, admin listing and sandbox we
     await client.query(await readFile(migration, "utf8"));
     await client.query(await readFile(historyMigration, "utf8"));
     await client.query(await readFile(new URL("../../database/migrations/039_certificate_launch_prices.sql", import.meta.url), "utf8"));
+    const historicId = randomUUID();
+    await createCertificateOrder(client as unknown as import("pg").PoolClient, orderInput.parse({
+      requestId: historicId, accessKey: randomBytes(32).toString("hex"), product: "e-cpf",
+      origin: "mil_contabil_site", name: "Historic fixture", email: "historic@example.invalid", consent: true,
+    }));
+    await client.query(await readFile(new URL("../../database/migrations/045_certificate_approved_prices.sql", import.meta.url), "utf8"));
+    const savedHistoricalPrice = await client.query("SELECT price_cents FROM certificate_sale_orders WHERE request_id=$1",[historicId]);
+    assert.equal(savedHistoricalPrice.rows[0]?.price_cents,15000);
     await client.query("COMMIT");
     t.after(async () => {
       try {
@@ -210,17 +218,22 @@ test("isolated HTTP: catalog, site and Mila orders, admin listing and sandbox we
     const catalog = await fetch(base + "/api/public/certificate-sales/catalog");
     assert.equal(catalog.status, 200);
     assert.deepEqual(await catalog.json(), { products: [
-      { code: "e-cnpj", price_cents: 15000 }, { code: "e-cpf", price_cents: 15000 },
+      { code: "e-cnpj", price_cents: 24000 }, { code: "e-cpf", price_cents: 18000 },
     ] });
     const chat = await post("/api/public/mila/chat", { message: "Preciso de e-CNPJ" });
     assert.match((await chat.json()).response, /e-CNPJ/);
+    const stale = await post("/api/public/certificate-sales/orders", {
+      requestId: randomUUID(), accessKey: randomBytes(32).toString("hex"), origin: "mil_contabil_site",
+      product: "e-cpf", quotedPriceCents: 15000, name: "Stale fixture", email: "stale@example.invalid", consent: true,
+    });
+    assert.equal(stale.status,409);
     const order = await post("/api/public/certificate-sales/orders", {
       requestId: randomUUID(), accessKey: randomBytes(32).toString("hex"), origin: "mil_contabil_mila",
       product: "e-cnpj", name: "Fixture customer", email: "http@example.invalid", consent: true,
     });
     assert.equal(order.status, 201);
     assert.deepEqual(await order.json(), { accepted: true });
-    const { rows: [saved] } = await client.query("SELECT id, origin FROM certificate_sale_orders");
+    const { rows: [saved] } = await client.query("SELECT id, origin FROM certificate_sale_orders WHERE origin='mil_contabil_mila'");
     assert.equal(saved.origin, "mil_contabil_mila");
     const siteOrder = await post("/api/public/certificate-sales/orders", {
       requestId: randomUUID(), accessKey: randomBytes(32).toString("hex"), origin: "mil_contabil_site",
@@ -234,14 +247,14 @@ test("isolated HTTP: catalog, site and Mila orders, admin listing and sandbox we
     const { orders } = await panel.json();
     assert.deepEqual(
       orders.map(({ origin, product, price_cents }) => [origin, product, price_cents]).sort(),
-      [["mil_contabil_mila", "e-cnpj", 15000], ["mil_contabil_site", "e-cpf", 15000]],
+      [["mil_contabil_mila", "e-cnpj", 24000], ["mil_contabil_site", "e-cpf", 15000], ["mil_contabil_site", "e-cpf", 18000]],
     );
     await client.query("UPDATE certificate_sale_orders SET sandbox_checkout_started = true WHERE id = $1", [saved.id]);
     let providerStatus = "pending";
     t.mock.method(User.prototype, "get", async () => ({ id: 321, site_id: "MLB", tags: ["test_user"] }));
     const lookup = t.mock.method(Payment.prototype, "get", async () => ({
       id: 12345, live_mode: false, collector_id: 321, external_reference: "certificate-sale:" + saved.id,
-      status: providerStatus, currency_id: "BRL", transaction_amount: 150, payment_method_id: "pix",
+      status: providerStatus, currency_id: "BRL", transaction_amount: 240, payment_method_id: "pix",
     }));
     const webhook = "/api/certificate-sales/webhooks/mercadopago?data.id=12345";
     assert.equal((await post(webhook, {})).status, 401);

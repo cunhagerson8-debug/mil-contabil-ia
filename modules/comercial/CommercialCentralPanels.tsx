@@ -9,7 +9,7 @@ const field="min-w-0 rounded-lg border border-slate-300 bg-white p-2 text-sm tex
 const card="space-y-3 rounded-xl border border-slate-200 bg-white p-4 text-slate-900";
 const products={"e-cpf":"e-CPF","e-cnpj":"e-CNPJ",mil_contabil_ia:"MIL Contábil IA"};
 const states: Record<string,string>={pending:"Pendente",approved:"Aprovado",rejected:"Rejeitado",active:"Ativo",blocked:"Bloqueado",transferred:"Transferido",paid:"Pago",online:"Online",absent:"Ausente",offline:"Offline",issued:"Emitido",ready:"Pronto para emissão",awaiting_payment:"Aguardando pagamento",reserved:"Reservado",reversed:"Estornado",cancelled:"Cancelado",converted:"Venda concluída",negotiating:"Em negociação",proposal_sent:"Proposta enviada",new:"Novo",waiting:"Aguardando atendimento"};
-const labels:Record<string,string>={teams:"Equipes",leaders:"Líderes ativos",sellers:"Vendedores",online:"Online",absent:"Ausentes",offline:"Offline",leads:"Leads recebidos",negotiations:"Negociações",sales:"Vendas registradas",issued:"Certificados emitidos",revenue:"Receita confirmada",pending:"Comissões pendentes",approved:"Comissões aprovadas",paid:"Comissões pagas"};
+const labels:Record<string,string>={teams:"Equipes",leaders:"Líderes ativos",activeSellers:"Vendedores ativos",online:"Online",absent:"Ausentes",offline:"Offline",customers:"Clientes de certificados",leads:"Leads recebidos",negotiations:"Negociações",sales:"Vendas registradas",issued:"Certificados emitidos",revenue:"Receita confirmada",pending:"Comissões pendentes",approved:"Comissões aprovadas",paid:"Comissões pagas"};
 const money=(value:number|string)=>new Intl.NumberFormat("pt-BR",{style:"currency",currency:"BRL"}).format(Number(value)/100);
 const time=(value:string)=>new Date(value).toLocaleString("pt-BR");
 const text=(data:FormData,key:string)=>String(data.get(key)??"");
@@ -18,7 +18,8 @@ const post=(path:string,body:unknown)=>apiRequest<void>(path,{method:"POST",body
 
 type Team={id:string;name:string;status:string;leader?:string;leaderName?:string};
 type Member={team:string;id:string;name:string;status:string;leads?:number;sales?:number};
-type Sale={id:string;orderId?:string;product:keyof typeof products;amount:number;payment:string;issuance:string;seller?:string;commission:number|null;status:string|null};
+type Sale={id:string;orderId?:string;product:keyof typeof products;amount:number;payment:string;issuance:string;seller?:string;commission:number|null;status:string|null;leaderCommission?:number;commissionLeader?:string;leadershipCommission?:boolean};
+type Customer={id:string;name:string;orders:number;lastOrderAt:string};
 type SaleCandidate={leadId:string;orderId:string;name:string;product:keyof typeof products;orderedAt:string};
 type Session={openedAt:string;lastSeenAt:string;endedAt:string|null;estimated:boolean;browser:string|null;durationSeconds:number};
 type Lead={id:string;name:string;status:string;seller:string};
@@ -33,7 +34,8 @@ function Sales({sales,action}:{sales:Sale[];action?:(sale:Sale)=>React.ReactNode
   return sales.length ? <ul className="grid gap-2 md:grid-cols-2">{sales.map(sale=><li key={sale.id} className="space-y-2 rounded-lg border p-3 text-sm">
     <p className="font-semibold">{products[sale.product]} · {money(sale.amount)}{sale.seller?" · "+sale.seller:""}</p>
     <p>Pagamento {states[sale.payment]??sale.payment} · {states[sale.issuance]??sale.issuance}</p>
-    <p>{sale.commission!==null ? "Comissão "+money(sale.commission)+" · "+(states[sale.status??""]??"") : "Sem comissão gerada"}</p>
+    <p>{sale.commission!==null ? (sale.leadershipCommission ? "Comissão de liderança " : "Comissão da venda ")+money(sale.commission)+" · "+(states[sale.status??""]??"") : "Sem comissão gerada"}</p>
+    {!!sale.leaderCommission && <p>Liderança {sale.commissionLeader} · {money(sale.leaderCommission)}</p>}
     {action?.(sale)}
   </li>)}</ul> : <p className="text-sm">Nenhuma venda registrada.</p>;
 }
@@ -46,6 +48,7 @@ export function AdminCommercialCentral() {
   const [sellers,setSellers]=useState<ManagedSeller[]>([]);
   const [sales,setSales]=useState<Sale[]>([]);
   const [candidates,setCandidates]=useState<SaleCandidate[]>([]);
+  const [customers,setCustomers]=useState<Customer[]>([]);
   const [sessions,setSessions]=useState<Session[]>();
   const [events,setEvents]=useState<{kind:string;occurredAt:string;reference:string|null}[]>();
   const [error,setError]=useState("");
@@ -53,8 +56,8 @@ export function AdminCommercialCentral() {
   const [busy,setBusy]=useState(false);
   useEffect(()=>{
     let active=true;
-    Promise.all([apiRequest<Record<string,unknown>>(admin+"/report",{query}),apiRequest<{teams:Team[];members:Member[]}>(admin+"/teams"),sellersApi.list(),apiRequest<{sales:Sale[]}>(admin+"/sales"),apiRequest<{candidates:SaleCandidate[]}>(admin+"/sale-candidates")]).then(([r,t,u,s,c])=>{
-      if(active){setReport(r);setTeams(t.teams);setMembers(t.members);setSellers(u.sellers);setSales(s.sales);setCandidates(c.candidates);}
+    Promise.all([apiRequest<Record<string,unknown>>(admin+"/report",{query}),apiRequest<{teams:Team[];members:Member[]}>(admin+"/teams"),sellersApi.list(),apiRequest<{sales:Sale[]}>(admin+"/sales",{query}),apiRequest<{candidates:SaleCandidate[]}>(admin+"/sale-candidates"),apiRequest<{customers:Customer[]}>(admin+"/customers",{query})]).then(([r,t,u,s,c,cu])=>{
+      if(active){setReport(r);setTeams(t.teams);setMembers(t.members);setSellers(u.sellers);setSales(s.sales);setCandidates(c.candidates);setCustomers(cu.customers);}
     }).catch(e=>{if(active)setError(e.message);});
     return ()=>{active=false;};
   },[query,tick]);
@@ -90,6 +93,12 @@ export function AdminCommercialCentral() {
       },false)}>Exportar indicadores</button>
     </section>
     <section className={card}>
+      <h3 className="font-bold">Clientes de certificados</h3>
+      {customers.length ? <ul className="divide-y text-sm">{customers.map(customer=><li key={customer.id} className="flex flex-wrap gap-x-4 gap-y-1 py-2">
+        <strong>{customer.name}</strong><span>{customer.orders} {customer.orders===1?"pedido":"pedidos"}</span><span>Último pedido {time(customer.lastOrderAt)}</span>
+      </li>)}</ul> : <p className="text-sm">Nenhum cliente nos filtros selecionados.</p>}
+    </section>
+    <section className={card}>
       <h3 className="font-bold">MIL — Gestão de Equipes Comerciais</h3>
       {teams.map(team=><article key={team.id} className="space-y-2 rounded-lg border p-3">
         <h4 className="font-semibold">{team.name} · {states[team.status]??team.status}</h4><p className="text-sm">Líder {team.leaderName}</p>
@@ -121,16 +130,6 @@ export function AdminCommercialCentral() {
         </select></label>
         <button disabled={busy||!candidates.length} className={button}>Registrar venda</button>
       </form>
-      <form className="grid gap-2 sm:grid-cols-3" onSubmit={e=>submit(e,d=>post(admin+"/rules",{
-        sellerId:text(d,"seller"),product:text(d,"product"), ...(text(d,"kind")==="fixed"?{fixedCents:Number(text(d,"value"))}:{rateBasisPoints:Number(text(d,"value"))}),enabled:d.has("enabled"),recurring:d.has("recurring")
-      }))}>
-        <label>Vendedor<select name="seller" required className={field+" block w-full"} defaultValue=""><option value="">Selecione</option>{sellerOptions}</select></label>
-        <label>Produto<select name="product" className={field+" block w-full"}>{Object.entries(products).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
-        <label>Tipo<select name="kind" className={field+" block w-full"}><option value="fixed">Fixo em centavos</option><option value="percent">Percentual em pontos-base</option></select></label>
-        <label>Valor<input type="number" name="value" min="1" required className={field+" block w-full"}/></label>
-        <label><input type="checkbox" name="enabled"/> Habilitada</label><label><input type="checkbox" name="recurring"/> Recorrente (assinatura)</label>
-        <button disabled={busy} className={button}>Salvar versão da regra</button>
-      </form>
       <Sales sales={sales} action={sale=><>
         {sale.payment==="awaiting_payment"&&<form className="flex flex-wrap gap-2" onSubmit={e=>submit(e,d=>post(admin+"/sales/"+sale.id+"/payment",{reference:text(d,"reference")}))}><input aria-label="Referência do Pix conferido" placeholder="Referência do Pix conferido" name="reference" required maxLength={80} className={field}/><button disabled={busy} className={button}>Confirmar pagamento</button></form>}
         {sale.orderId&&sale.issuance==="ready"&&<button type="button" disabled={busy} className={button} onClick={()=>void run(()=>patch("/api/admin/certificate-sales/orders/"+sale.orderId+"/issuance",{action:"reserve"}))}>Reservar emissão</button>}
@@ -138,8 +137,8 @@ export function AdminCommercialCentral() {
           <input aria-label="Protocolo de emissão" name="protocol" required minLength={3} maxLength={100} className={field} placeholder="Protocolo de emissão"/>
           <label><input type="checkbox" name="checked" required/> Conferi a emissão</label><button disabled={busy} className={button}>Confirmar emissão</button>
         </form>}
-        {sale.status==="pending"&&<button type="button" disabled={busy} className={button} onClick={()=>void run(()=>post(admin+"/sales/"+sale.id+"/commission",{action:"approve"}))}>Aprovar comissão</button>}
-        {sale.status==="approved"&&<form className="flex flex-wrap gap-2" onSubmit={e=>submit(e,d=>post(admin+"/sales/"+sale.id+"/commission",{action:"settle",reference:text(d,"reference")}))}><input aria-label="Referência da quitação" name="reference" required maxLength={120} className={field}/><button disabled={busy} className={button}>Registrar quitação</button></form>}
+        {sale.payment==="paid"&&sale.status==="pending"&&<button type="button" disabled={busy} className={button} onClick={()=>void run(()=>post(admin+"/sales/"+sale.id+"/commission",{action:"approve"}))}>Aprovar comissão</button>}
+        {sale.payment==="paid"&&sale.status==="approved"&&<form className="flex flex-wrap gap-2" onSubmit={e=>submit(e,d=>post(admin+"/sales/"+sale.id+"/commission",{action:"settle",reference:text(d,"reference")}))}><input aria-label="Referência da quitação" name="reference" required maxLength={120} className={field}/><button disabled={busy} className={button}>Registrar quitação</button></form>}
         {sale.payment==="paid"&&<form className="flex flex-wrap gap-2" onSubmit={e=>submit(e,d=>post(admin+"/sales/"+sale.id+"/reversal",{reference:text(d,"reference")}))}><input aria-label="Referência do estorno manual" name="reference" required maxLength={120} className={field} placeholder="Referência do estorno manual"/><button disabled={busy} className={button}>Registrar estorno manual</button></form>}
         <button type="button" className="block text-blue-800 underline" onClick={()=>void run(async()=>setEvents((await apiRequest<{events:{kind:string;occurredAt:string;reference:string|null}[]}>(admin+"/sales/"+sale.id+"/history")).events),false)}>Histórico financeiro</button>
       </>}/>

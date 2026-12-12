@@ -57,6 +57,7 @@ test("central: team approval and isolation, presence, financial eligibility, ide
   await req(admin+"/teams/"+second.id,204,ad,"PATCH",{status:"approved"});
   await req(seller+"/teams/"+first.id,404,tc);
   await req(seller+"/teams/"+first.id,404,tb);
+  await req(seller+"/teams/"+first.id,404,td);
   await req(seller+"/teams/"+first.id+"/members",404,ta,"POST",{email:"central-c-seller@example.invalid"});
   await req(seller+"/teams/"+first.id+"/members",204,ta,"POST",{email:"central-b-seller@example.invalid"});
   const member=admin+"/teams/"+first.id+"/members/"+b;
@@ -87,7 +88,7 @@ test("central: team approval and isolation, presence, financial eligibility, ide
   await req(seller+"/teams/"+first.id+"/leads/"+lead.id,204,ta,"PATCH",{sellerId:b});
   await req(seller+"/teams/"+first.id+"/leads/"+lead.id,404,ta,"PATCH",{sellerId:c});
   await req(admin+"/rules",403,tb,"POST",{sellerId:b,product:"e-cpf",fixedCents:5000,enabled:true});
-  await req(admin+"/rules",201,ad,"POST",{sellerId:b,product:"e-cpf",fixedCents:5000,enabled:true});
+  await req(admin+"/rules",400,ad,"POST",{sellerId:b,product:"e-cpf",fixedCents:5000,enabled:true});
   await req(admin+"/rules",201,ad,"POST",{sellerId:b,product:"mil_contabil_ia",rateBasisPoints:300,enabled:false,recurring:true});
   await req(admin+"/rules",400,ad,"POST",{sellerId:b,product:"mil_contabil_ia",rateBasisPoints:300,enabled:true});
   await req(admin+"/sale-candidates",403,tb);
@@ -97,34 +98,76 @@ test("central: team approval and isolation, presence, financial eligibility, ide
   await req(admin+"/sales",409,ad,"POST",{leadId:lead.id,orderId:order.id});
   assert.equal((await req(seller+"/sales",200,tb)).sales[0].commission,null);
   assert.equal((await req(seller+"/sales",200,ta)).sales.length,0);
+  assert.equal((await req(seller+"/sales",200,ta)).sales.length,0);
   await req(admin+"/sales/"+sale.id+"/payment",204,ad,"POST",{reference:"fixture-pix"});
   assert.equal((await req(seller+"/sales",200,tb)).sales[0].commission,null);
   const issuance="/api/admin/certificate-sales/orders/"+order.id+"/issuance";
   await req(issuance,204,ad,"PATCH",{action:"reserve"});
   await req(issuance,204,ad,"PATCH",{action:"confirm",protocol:"fixture-central",evidenceChecked:true});
   await req(issuance,204,ad,"PATCH",{action:"confirm",protocol:"fixture-central",evidenceChecked:true});
-  assert.equal((await req(seller+"/sales",200,tb)).sales[0].commission,5000);
+  assert.equal((await req(seller+"/sales",200,tb)).sales[0].commission,3500);
+  const leaderSale=(await req(seller+"/sales",200,ta)).sales[0];
+  assert.equal(leaderSale.commission,1500);
+  assert.equal(leaderSale.leadershipCommission,true);
+  assert.equal((await req(seller+"/sales",200,tc)).sales.length,0);
+  assert.equal((await req(seller+"/sales",200,td)).sales.length,0);
   assert.equal((await pg.query("SELECT count(*)::int AS count FROM commercial_team_commissions WHERE sale_id=$1",[sale.id])).rows[0].count,1);
   const commission=admin+"/sales/"+sale.id+"/commission";
   await req(commission,403,tb,"POST",{action:"approve"});
   await req(commission,204,ad,"POST",{action:"approve"});
   await req(commission,204,ad,"POST",{action:"settle",reference:"fixture-settlement"});
   await req(commission,409,ad,"POST",{action:"settle",reference:"duplicate"});
-  assert.deepEqual((await req(seller+"/teams/"+first.id,200,ta)).totals,{sales:1,issued:1,revenue:"15000"});
+  assert.deepEqual((await req(seller+"/teams/"+first.id,200,ta)).totals,{sales:1,issued:1,revenue:"18000"});
+  assert.equal((await req(seller+"/teams/"+first.id,200,ta)).members[0].sales,1);
   const ownCommission=await withTenantContext({userId:b,firmId:firm,role:"commercial_seller"},p=>p.query("SELECT amount_cents FROM commercial_team_commissions WHERE sale_id=$1",[sale.id]));
-  assert.equal(ownCommission.rows[0].amount_cents,5000);
+  assert.equal(ownCommission.rows[0].amount_cents,3500);
   const excludedCommission=await withTenantContext({userId:a,firmId:firm,role:"commercial_seller"},p=>p.query("SELECT amount_cents FROM commercial_team_commissions WHERE sale_id=$1",[sale.id]));
   assert.equal(excludedCommission.rowCount,0);
   await req(member+"/transfer",204,ad,"POST",{teamId:second.id});
+  assert.equal((await req(seller+"/sales",200,ta)).sales[0].commission,1500);
+  assert.equal((await req(seller+"/sales",200,td)).sales.length,0);
   const current=await req(admin+"/report?team="+first.id+"&product=e-cpf",200,ad);
   assert.equal(current.sales,1);
   assert.equal(current.paid,"5000");
+  assert.equal(current.revenue,"18000");
+  assert.equal(current.customers,1);
+  assert.equal((await req(admin+"/sales?seller="+b+"&team="+first.id,200,ad)).sales[0].leaderCommission,1500);
+  assert.equal((await req(admin+"/sales?team="+second.id,200,ad)).sales.length,0);
+  assert.equal((await req(admin+"/sales?to=2020-01-01",200,ad)).sales.length,0);
+  await req(admin+"/customers",403,tb);
+  const {customers}=await req(admin+"/customers?seller="+b+"&team="+first.id,200,ad);
+  assert.equal(customers[0].name,"Central customer");
+  assert.equal(customers[0].orders,1);
+  assert.equal(customers[0].email,undefined);
   assert.match(await req(admin+"/report.csv?team="+first.id,200,ad),/paid,5000/);
   await req(admin+"/sales/"+sale.id+"/reversal",403,tb,"POST",{reference:"unauthorized"});
   await req(admin+"/sales/"+sale.id+"/reversal",204,ad,"POST",{reference:"fixture-refund"});
   await req(admin+"/sales/"+sale.id+"/reversal",409,ad,"POST",{reference:"duplicate"});
   const {events}=await req(admin+"/sales/"+sale.id+"/history",200,ad);
+  assert.equal(events.filter((e:{kind:string;amount:number})=>e.kind==="generated"&&e.amount===5000).length,1);
   assert.ok(events.some((e:{kind:string;amount:number})=>e.kind==="reversal"&&e.amount===-5000));
   assert.ok(events.some((e: {kind:string;reference:string})=>e.kind==="manual_payment_reversed"&&e.reference==="fixture-refund"));
   assert.equal((await req(seller+"/sales",200,tb)).sales[0].status,"paid");
+
+  // A seller with no approved team earns the whole amount on a new eligible sale.
+  const independentRequest=randomUUID();
+  await req("/api/public/certificate-sales/orders",201,undefined,"POST",{
+    requestId:independentRequest,accessKey:"c".repeat(64),product:"e-cnpj",quotedPriceCents:24000,
+    origin:"mil_contabil_mila",name:"Independent customer",
+    email:"central-independent@example.invalid",whatsapp:"11987650091",consent:true,
+  });
+  const {rows:[independent]}=await pg.query(`
+    SELECT l.id AS lead,o.id AS "order",o.price_cents
+    FROM commercial_leads l JOIN certificate_sale_orders o ON o.request_id=l.request_id WHERE l.request_id=$1
+  `,[independentRequest]);
+  assert.equal(independent.price_cents,24000);
+  await req("/api/admin/commercial-leads/"+independent.lead+"/assignment",200,ad,"PATCH",{sellerId:c});
+  const {sale:solo}=await req(admin+"/sales",201,ad,"POST",{leadId:independent.lead,orderId:independent.order});
+  await req(admin+"/sales/"+solo.id+"/payment",204,ad,"POST",{reference:"fixture-pix-independent"});
+  const soloIssuance="/api/admin/certificate-sales/orders/"+independent.order+"/issuance";
+  await req(soloIssuance,204,ad,"PATCH",{action:"reserve"});
+  await req(soloIssuance,204,ad,"PATCH",{action:"confirm",protocol:"fixture-independent",evidenceChecked:true});
+  const soloLedger=await pg.query("SELECT amount_cents,leader_amount_cents FROM commercial_team_commissions WHERE sale_id=$1",[solo.id]);
+  assert.deepEqual(soloLedger.rows,[{amount_cents:5000,leader_amount_cents:0}]);
+  assert.equal((await req(seller+"/sales",200,tc)).sales[0].commission,5000);
 });

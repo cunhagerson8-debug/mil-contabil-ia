@@ -572,6 +572,7 @@ export default function PublicLandingPage({
       <main>
         {certificatesPage ? (
           <CertificateSales
+            whatsappUrl={commercialWhatsApp}
             onContact={startCertificateContact}
             milaLoading={milaLoading}
             onContract={startCertificateConversation}

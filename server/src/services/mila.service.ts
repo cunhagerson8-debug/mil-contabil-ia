@@ -166,7 +166,10 @@ export function createMilaService(generate: MilaGenerator) {
       try {
         const response = await generate(message, history, certificateProduct);
         if (!response) throw new Error("Empty response from provider");
-        if (/solicitar\s+(?:(?:um|o|seu)\s+)?certificado|bot[aã]o\s+(?:de\s+)?solicita[çc][aã]o\s+(?:de\s+)?certificado/i.test(response)) {
+        const certificateContext = certificateProduct || [message, response, ...history.map(turn => turn.content)]
+          .some(text => /\b(?:e[-\s]?(?:cpf|cnpj)|certificad[oa]s?)\b/i.test(text));
+        const quotesCertificatePrice = certificateContext && /(?:R\s*\$\s*\d|\d[\d.,]*\s*(?:reais|BRL)\b)/i.test(response);
+        if (quotesCertificatePrice || /solicitar\s+(?:(?:um|o|seu)\s+)?certificado|bot[aã]o\s+(?:de\s+)?solicita[çc][aã]o\s+(?:de\s+)?certificado/i.test(response)) {
           const offer = "O preço oficial está na vitrine de certificados (/certificados).";
           return `${offer} Quer prosseguir com o atendimento por aqui? O formulário de contato na conversa permite registrar seu interesse com consentimento. A confirmação do modelo, da validade, da documentação e da emissão depende das condições da certificadora.`;
         }
