@@ -23,9 +23,7 @@ import {
   Zap,
 } from "lucide-react";
 import { MILA_MAX_MESSAGE_LENGTH, sendMilaMessage as requestMilaResponse } from "../../services/publicMilaApi";
-import { submitPublicCommercialLead } from "../../services/publicCommercialLeadApi";
-import MilaLeadCapture from "./MilaLeadCapture";
-
+import CommercialShowcase, { commercialWhatsApp } from "./CommercialShowcase";
 interface PublicLandingPageProps {
   onLogin: () => void;
   onRegister: () => void;
@@ -35,26 +33,6 @@ interface MilaChatMessage {
   role: "user" | "assistant";
   content: string;
 }
-
-interface DemoLeadForm {
-  name: string;
-  company: string;
-  email: string;
-  whatsapp: string;
-  message: string;
-  consent: boolean;
-  website: string;
-}
-
-const initialDemoLeadForm: DemoLeadForm = {
-  name: "",
-  company: "",
-  email: "",
-  whatsapp: "",
-  message: "",
-  consent: false,
-  website: "",
-};
 
 const MILA_OPTIONS = [
   "Conhecer os planos",
@@ -68,6 +46,7 @@ const navigation = [
   { label: "Vídeos", href: "#videos" },
   { label: "Parceiros", href: "#parceiros" },
   { label: "Novidades", href: "#novidades" },
+  { label: "Certificados", href: "/certificados" },
   { label: "Contato", href: "#contato" },
 ];
 
@@ -136,23 +115,6 @@ const videoCategories = [
   "Demonstrações da plataforma",
   "Tutoriais e novidades",
 ];
-
-function buildDemoLeadDetails(company: string, message: string): string | undefined {
-  const details = [
-    company.trim() ? `Empresa: ${company.trim()}` : "",
-    message.trim() ? `Mensagem: ${message.trim()}` : "",
-  ].filter(Boolean).join("\n");
-  return details || undefined;
-}
-
-function isValidBrazilianWhatsApp(value: string): boolean {
-  if (!/^[+\d\s().-]+$/.test(value)) return false;
-  const digits = value.replace(/\D/g, "");
-  const nationalNumber = digits.startsWith("55") && (digits.length === 12 || digits.length === 13)
-    ? digits.slice(2)
-    : digits;
-  return nationalNumber.length === 10 || nationalNumber.length === 11;
-}
 
 function formatMilaInline(text: string): ReactNode[] {
   return text.split(/(\*\*[^*\n]+?\*\*|__[^_\n]+?__)/g).map((part, index) => {
@@ -249,24 +211,7 @@ export default function PublicLandingPage({
   const [milaInput, setMilaInput] = useState("");
   const [milaLoading, setMilaLoading] = useState(false);
   const [milaError, setMilaError] = useState<string | null>(null);
-  const [milaLeadCaptureOpen, setMilaLeadCaptureOpen] = useState(false);
   const milaChatMessagesRef = useRef<HTMLDivElement>(null);
-  const demoSubmitInProgressRef = useRef(false);
-  const demoWhatsAppInputRef = useRef<HTMLInputElement>(null);
-  const [demoLeadForm, setDemoLeadForm] = useState(initialDemoLeadForm);
-  const [demoLeadSubmitting, setDemoLeadSubmitting] = useState(false);
-  const [demoLeadSubmitted, setDemoLeadSubmitted] = useState(false);
-  const [demoLeadError, setDemoLeadError] = useState<string | null>(null);
-  const demoLeadDetails = buildDemoLeadDetails(demoLeadForm.company, demoLeadForm.message);
-  const demoLeadDetailsLength = demoLeadDetails?.length ?? 0;
-
-  function updateDemoLeadForm<K extends keyof DemoLeadForm>(
-    key: K,
-    value: DemoLeadForm[K],
-  ) {
-    setDemoLeadForm((current) => ({ ...current, [key]: value }));
-    setDemoLeadError(null);
-  }
 
   function closeMenu() {
     setMenuOpen(false);
@@ -279,7 +224,7 @@ export default function PublicLandingPage({
         behavior: "smooth",
       });
     }
-  }, [milaMessages, milaLoading, milaOpen, milaLeadCaptureOpen]);
+  }, [milaMessages, milaLoading, milaOpen]);
 
   async function sendMilaMessage(text: string) {
     const message = text.trim();
@@ -307,54 +252,6 @@ export default function PublicLandingPage({
   function handleMilaSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     void sendMilaMessage(milaInput);
-  }
-
-  async function handleDemoLeadSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (demoSubmitInProgressRef.current) return;
-
-    if (demoLeadForm.name.trim().length < 2) {
-      setDemoLeadError("Informe seu nome (pelo menos 2 caracteres).");
-      return;
-    }
-    if (!isValidBrazilianWhatsApp(demoLeadForm.whatsapp)) {
-      setDemoLeadError("Informe um WhatsApp brasileiro válido com DDD.");
-      demoWhatsAppInputRef.current?.focus();
-      return;
-    }
-    if (demoLeadDetailsLength > 500) {
-      setDemoLeadError("Empresa e mensagem juntas devem ter no máximo 500 caracteres.");
-      return;
-    }
-    if (!demoLeadForm.consent) {
-      setDemoLeadError("É necessário autorizar o armazenamento dos dados e o contato.");
-      return;
-    }
-
-    demoSubmitInProgressRef.current = true;
-    setDemoLeadSubmitting(true);
-    setDemoLeadError(null);
-    try {
-      await submitPublicCommercialLead({
-        name: demoLeadForm.name.trim(),
-        whatsapp: demoLeadForm.whatsapp.trim(),
-        email: demoLeadForm.email.trim() || undefined,
-        serviceInterest: "software_subscription",
-        voluntaryDetails: demoLeadDetails,
-        consent: true,
-        website: demoLeadForm.website,
-      });
-      setDemoLeadSubmitted(true);
-    } catch (submitError) {
-      setDemoLeadError(
-        submitError instanceof Error
-          ? submitError.message
-          : "Não foi possível enviar agora. Tente novamente mais tarde.",
-      );
-    } finally {
-      demoSubmitInProgressRef.current = false;
-      setDemoLeadSubmitting(false);
-    }
   }
 
   return (
@@ -468,6 +365,7 @@ export default function PublicLandingPage({
       </header>
 
       <main>
+        <CommercialShowcase />
 
 
 <section className="relative isolate w-full overflow-hidden bg-[#030d20]">
@@ -825,8 +723,7 @@ export default function PublicLandingPage({
                 Solicite uma demonstração
               </h2>
               <p className="mt-5 max-w-lg text-base leading-7 text-slate-300">
-                Preencha os dados para solicitar uma demonstração da assinatura
-                da plataforma.
+                Fale com a equipe pelo WhatsApp para agendar uma demonstração da plataforma.
               </p>
               <div className="mt-8 rounded-2xl border border-white/10 bg-white/[0.04] p-5">
                 <p className="text-sm font-bold text-white">
@@ -840,151 +737,10 @@ export default function PublicLandingPage({
             </div>
 
             <div className="rounded-3xl border border-white/10 bg-white p-5 text-slate-900 shadow-2xl shadow-black/20 sm:p-8">
-              {demoLeadSubmitted ? (
-                <div role="status" aria-live="polite" className="flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-950">
-                  <CheckCircle2 size={22} className="mt-0.5 shrink-0 text-emerald-600" />
-                  <div>
-                    <p className="font-bold">Solicitação recebida</p>
-                    <p className="mt-1 text-sm leading-6">
-                      O envio foi aceito. Nossa equipe poderá entrar em contato pelo WhatsApp informado.
-                    </p>
-                  </div>
-                </div>
-              ) : (
-                <form onSubmit={handleDemoLeadSubmit} aria-busy={demoLeadSubmitting}>
-                  <div aria-hidden="true" className="absolute -left-[10000px] h-px w-px overflow-hidden">
-                    <label>
-                      Deixe este campo vazio
-                      <input
-                        name="website"
-                        type="text"
-                        tabIndex={-1}
-                        autoComplete="off"
-                        maxLength={200}
-                        value={demoLeadForm.website}
-                        onChange={(event) => updateDemoLeadForm("website", event.target.value)}
-                      />
-                    </label>
-                  </div>
-
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <label className="text-xs font-bold text-slate-600">
-                      Nome <span aria-hidden="true" className="text-rose-600">*</span>
-                      <input
-                        name="name"
-                        type="text"
-                        autoComplete="name"
-                        required
-                        minLength={2}
-                        maxLength={120}
-                        value={demoLeadForm.name}
-                        onChange={(event) => updateDemoLeadForm("name", event.target.value)}
-                        placeholder="Seu nome"
-                        className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-normal text-slate-700 outline-none placeholder:text-slate-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
-                      />
-                    </label>
-                    <label className="text-xs font-bold text-slate-600">
-                      Empresa ou escritório <span className="font-normal text-slate-400">(opcional)</span>
-                      <input
-                        name="company"
-                        type="text"
-                        autoComplete="organization"
-                        maxLength={120}
-                        value={demoLeadForm.company}
-                        onChange={(event) => updateDemoLeadForm("company", event.target.value)}
-                        placeholder="Nome da organização"
-                        className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-normal text-slate-700 outline-none placeholder:text-slate-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
-                      />
-                    </label>
-                    <label className="text-xs font-bold text-slate-600">
-                      E-mail <span className="font-normal text-slate-400">(opcional)</span>
-                      <input
-                        name="email"
-                        type="email"
-                        autoComplete="email"
-                        maxLength={254}
-                        value={demoLeadForm.email}
-                        onChange={(event) => updateDemoLeadForm("email", event.target.value)}
-                        placeholder="voce@empresa.com.br"
-                        className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-normal text-slate-700 outline-none placeholder:text-slate-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
-                      />
-                    </label>
-                    <label className="text-xs font-bold text-slate-600">
-                      WhatsApp <span aria-hidden="true" className="text-rose-600">*</span>
-                      <input
-                        ref={demoWhatsAppInputRef}
-                        name="whatsapp"
-                        type="tel"
-                        autoComplete="tel"
-                        required
-                        maxLength={24}
-                        value={demoLeadForm.whatsapp}
-                        onChange={(event) => updateDemoLeadForm("whatsapp", event.target.value)}
-                        placeholder="(11) 99999-9999"
-                        aria-describedby="demo-whatsapp-help"
-                        className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-normal text-slate-700 outline-none placeholder:text-slate-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
-                      />
-                      <span id="demo-whatsapp-help" className="mt-1 block font-normal text-slate-500">
-                        Informe o número com DDD.
-                      </span>
-                    </label>
-                    <label className="text-xs font-bold text-slate-600 sm:col-span-2">
-                      Mensagem <span className="font-normal text-slate-400">(opcional)</span>
-                      <textarea
-                        name="message"
-                        rows={4}
-                        maxLength={500}
-                        value={demoLeadForm.message}
-                        onChange={(event) => updateDemoLeadForm("message", event.target.value)}
-                        placeholder="Como podemos ajudar?"
-                        className="mt-2 w-full resize-y rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-normal text-slate-700 outline-none placeholder:text-slate-400 focus:border-blue-400 focus:ring-2 focus:ring-blue-100"
-                      />
-                      <span className={`mt-1 block text-right font-normal ${demoLeadDetailsLength > 500 ? "text-rose-700" : "text-slate-500"}`}>
-                        Detalhes enviados: {demoLeadDetailsLength}/500 caracteres
-                      </span>
-                      {demoLeadDetailsLength > 500 && (
-                        <span role="alert" className="mt-1 block font-semibold text-rose-700">
-                          Reduza empresa ou mensagem para continuar.
-                        </span>
-                      )}
-                    </label>
-                  </div>
-
-                  <label className="mt-4 flex items-start gap-3 text-xs leading-5 text-slate-600">
-                    <input
-                      name="consent"
-                      type="checkbox"
-                      required
-                      checked={demoLeadForm.consent}
-                      onChange={(event) => updateDemoLeadForm("consent", event.target.checked)}
-                      className="mt-1 h-4 w-4 shrink-0 rounded border-slate-300 text-blue-700 focus:ring-blue-500"
-                    />
-                    <span>
-                      Autorizo o armazenamento destes dados pela MIL Contábil IA e o contato pelo WhatsApp sobre a demonstração da plataforma.
-                    </span>
-                  </label>
-
-                  {demoLeadError && (
-                    <p role="alert" className="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-sm leading-5 text-rose-800">
-                      {demoLeadError}
-                    </p>
-                  )}
-
-                  <p className="mt-4 text-[11px] leading-5 text-slate-500">
-                    Não informe senhas, documentos, dados bancários ou informações contábeis sigilosas.
-                  </p>
-
-                  <button
-                    type="submit"
-                    disabled={demoLeadSubmitting || !demoLeadForm.consent || demoLeadDetailsLength > 500}
-                    className="mt-5 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#0b2340] px-5 py-3.5 text-sm font-extrabold text-white transition hover:bg-[#12345a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {demoLeadSubmitting && <Loader2 size={16} className="animate-spin" aria-hidden="true" />}
-                    {demoLeadSubmitting ? "Enviando solicitação..." : "Solicitar demonstração"}
-                    {!demoLeadSubmitting && <ArrowRight size={16} aria-hidden="true" />}
-                  </button>
-                </form>
-              )}
+              <a href={commercialWhatsApp("Olá! Quero solicitar uma demonstração da MIL Contábil IA.")}
+                className="inline-flex min-h-12 items-center gap-2 rounded-xl bg-[#0b2340] px-5 py-3 font-bold text-white focus-visible:outline focus-visible:outline-offset-4">
+                <MessageCircle size={18} aria-hidden="true" /> Solicitar demonstração pelo WhatsApp
+              </a>
             </div>
           </div>
         </section>
@@ -1119,18 +875,12 @@ export default function PublicLandingPage({
               ))}
             </div>
             <div className="pl-10">
-              <button
-                type="button"
-                onClick={() => setMilaLeadCaptureOpen(true)}
-                className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-left text-sm font-bold text-[#0b2340] transition hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
-              >
-                Quero receber contato
+              <a href={commercialWhatsApp("Olá! Gostaria de atendimento comercial da MIL Contábil IA.")}
+                className="flex min-h-11 items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-sm font-bold text-[#0b2340] focus-visible:outline focus-visible:outline-offset-2">
+                Falar com a equipe pelo WhatsApp
                 <ArrowRight size={15} className="shrink-0 text-amber-700" />
-              </button>
+              </a>
             </div>
-            {milaLeadCaptureOpen && (
-              <MilaLeadCapture onClose={() => setMilaLeadCaptureOpen(false)} />
-            )}
           </div>
 
           <form onSubmit={handleMilaSubmit} className="shrink-0 border-t border-slate-200 bg-white p-3">

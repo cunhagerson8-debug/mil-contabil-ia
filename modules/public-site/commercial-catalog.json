@@ -1,0 +1,6 @@
+{
+  "products": [
+    { "code": "e-cpf", "price_cents": 18000 },
+    { "code": "e-cnpj", "price_cents": 24000 }
+  ]
+}
