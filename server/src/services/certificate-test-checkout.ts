@@ -1,3 +1,4 @@
+import { paymentLock } from "../services/payment-lock.js";
 import { Preference } from "mercadopago";
 import type { PoolClient } from "pg";
 import { ConflictError, ServiceUnavailableError } from "../utils/errors.js";
@@ -17,6 +18,7 @@ export function certificatePreference(order: { id: string; product: string; pric
 }
 
 export async function createSandboxCertificateCheckout(id: string, actorId: string) {
+  paymentLock.assertOpen();
   const notification = process.env.CERTIFICATE_SALES_MP_TEST_NOTIFICATION_URL;
   if (!notification) {
     throw new ServiceUnavailableError("Checkout de homologação indisponível.");

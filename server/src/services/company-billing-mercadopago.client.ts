@@ -1,3 +1,4 @@
+import { paymentLock } from "../services/payment-lock.js";
 import {
   Invoice,
   MercadoPagoConfig,
@@ -55,6 +56,7 @@ class MercadoPagoClient implements CompanyBillingMercadoPagoClient {
     body: ProviderPreapprovalRequest & { notification_url: string },
     idempotencyKey: string,
   ): Promise<ProviderPreapproval> {
+    paymentLock.assertOpen();
     return this.preapproval.create({
       body,
       requestOptions: { idempotencyKey },
@@ -94,6 +96,7 @@ class MercadoPagoClient implements CompanyBillingMercadoPagoClient {
     body: ProviderPreapprovalUpdate,
     idempotencyKey: string,
   ): Promise<ProviderPreapprovalUpdateResponse> {
+    paymentLock.assertOpen();
     return this.preapproval.update({
       id,
       body,

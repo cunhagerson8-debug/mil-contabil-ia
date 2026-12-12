@@ -1,3 +1,4 @@
+import { paymentLock } from "../src/services/payment-lock.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -9,6 +10,7 @@ import pg from "pg";
 const fixtureUrl = process.env.REMOTE_BILLING_INTEGRATION_DATABASE_URL;
 
 test("contratos remotos com PostgreSQL e workers reais", { skip: !fixtureUrl }, async (t) => {
+    t.mock.method(paymentLock, "assertOpen", () => {});
   const urls = [fixtureUrl, process.env.DATABASE_URL, process.env.ADMIN_DATABASE_URL]
     .map((value) => new URL(value ?? ""));
   for (const [index, url] of urls.entries()) {

@@ -1,3 +1,4 @@
+import { paymentsAvailable } from "../../../../services/paymentAvailability";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -380,7 +381,7 @@ export default function FinanceiroTab({ company }: Props) {
 
           {canManageBilling && (
             <div className="flex flex-wrap gap-3">
-              {canCheckout && (
+              {paymentsAvailable && canCheckout && (
                 <button
                   type="button"
                   onClick={() => void startCheckout()}

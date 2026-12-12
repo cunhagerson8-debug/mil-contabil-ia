@@ -1,3 +1,4 @@
+import { paymentsAvailable } from "../../services/paymentAvailability";
 import { useEffect, useState, type FormEvent } from "react";
 import { apiRequest } from "../../services/apiClient";
 import { sellersApi, type ManagedSeller } from "../../services/commercialSellersApi";
@@ -131,7 +132,7 @@ export function AdminCommercialCentral() {
         <button disabled={busy||!candidates.length} className={button}>Registrar venda</button>
       </form>
       <Sales sales={sales} action={sale=><>
-        {sale.payment==="awaiting_payment"&&<form className="flex flex-wrap gap-2" onSubmit={e=>submit(e,d=>post(admin+"/sales/"+sale.id+"/payment",{reference:text(d,"reference")}))}><input aria-label="Referência do Pix conferido" placeholder="Referência do Pix conferido" name="reference" required maxLength={80} className={field}/><button disabled={busy} className={button}>Confirmar pagamento</button></form>}
+        {paymentsAvailable && sale.payment==="awaiting_payment"&&<form className="flex flex-wrap gap-2" onSubmit={e=>submit(e,d=>post(admin+"/sales/"+sale.id+"/payment",{reference:text(d,"reference")}))}><input aria-label="Referência do Pix conferido" placeholder="Referência do Pix conferido" name="reference" required maxLength={80} className={field}/><button disabled={busy} className={button}>Confirmar pagamento</button></form>}
         {sale.orderId&&sale.issuance==="ready"&&<button type="button" disabled={busy} className={button} onClick={()=>void run(()=>patch("/api/admin/certificate-sales/orders/"+sale.orderId+"/issuance",{action:"reserve"}))}>Reservar emissão</button>}
         {sale.orderId&&sale.issuance==="reserved"&&<form className="flex flex-wrap gap-2" onSubmit={e=>submit(e,d=>patch("/api/admin/certificate-sales/orders/"+sale.orderId+"/issuance",{action:"confirm",protocol:text(d,"protocol"),evidenceChecked:d.has("checked")}))}>
           <input aria-label="Protocolo de emissão" name="protocol" required minLength={3} maxLength={100} className={field} placeholder="Protocolo de emissão"/>

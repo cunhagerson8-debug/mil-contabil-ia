@@ -13,11 +13,11 @@ function assertIsolatedTestUrl(value: string | undefined, expectedUser: string):
   const parsed = new URL(value);
   if (
     !["127.0.0.1", "localhost", "::1"].includes(parsed.hostname)
-    || parsed.port !== "5434"
+    || parsed.port !== (process.env.RLS_DISPOSABLE_PORT ?? "5434")
     || parsed.pathname !== "/mil_contabil_teste"
     || decodeURIComponent(parsed.username) !== expectedUser
   ) {
-    throw new Error("Testes RLS aceitam somente o banco local mil_contabil_teste na porta 5434.");
+    throw new Error("Testes RLS aceitam somente o banco local mil_contabil_teste na porta de teste selecionada.");
   }
 }
 

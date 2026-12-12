@@ -1,3 +1,4 @@
+import { paymentLock } from "../services/payment-lock.js";
 import { Router, type Request, type Response } from "express";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -378,6 +379,7 @@ sellerCentralRouter.get("/sales",route(async(req,res)=>{
 }));
 
 adminCentralRouter.post("/sales/:id/payment",route(async(req,res)=>{
+  paymentLock.assertOpen();
   const ctx=req.tenantContext!,id=uuid.parse(req.params.id);
   const { reference }=z.object({reference:z.string().trim().min(1).max(80)}).strict().parse(req.body);
   await withVerifiedAdmin(ctx, async client=>{

@@ -157,7 +157,8 @@ test("isolated HTTP: catalog, site and Mila orders, admin listing and sandbox we
     await client.connect();
     await client.query("BEGIN");
     await client.query(fixtureSchema);
-    await client.query("CREATE ROLE mil_platform_login LOGIN NOINHERIT; GRANT mil_platform_admin TO mil_platform_login");
+    const fixturePassword = randomBytes(32).toString("hex");
+    await client.query(`CREATE ROLE mil_platform_login LOGIN NOINHERIT PASSWORD '${fixturePassword}'; GRANT mil_platform_admin TO mil_platform_login`);
     await client.query(await readFile(migration, "utf8"));
     await client.query(await readFile(historyMigration, "utf8"));
     await client.query(await readFile(new URL("../../database/migrations/039_certificate_launch_prices.sql", import.meta.url), "utf8"));
@@ -182,7 +183,7 @@ test("isolated HTTP: catalog, site and Mila orders, admin listing and sandbox we
       }
     });
     process.env.DATABASE_URL = `postgres://mil_app@127.0.0.1:${port}/postgres`;
-    process.env.ADMIN_DATABASE_URL = `postgres://mil_platform_login@127.0.0.1:${port}/postgres`;
+    process.env.ADMIN_DATABASE_URL = `postgres://mil_platform_login:${fixturePassword}@127.0.0.1:${port}/postgres`;
     process.env.CERTIFICATE_SALES_ENABLED = "true";
     process.env.NODE_ENV = "test";
     process.env.JWT_SECRET = "fixture-jwt-not-used";

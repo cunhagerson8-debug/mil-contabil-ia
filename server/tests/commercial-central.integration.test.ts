@@ -1,3 +1,4 @@
+import { paymentLock } from "../src/services/payment-lock.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -101,6 +102,8 @@ test("central: team approval and isolation, presence, financial eligibility, ide
   assert.equal((await req(seller+"/sales",200,tb)).sales[0].commission,null);
   assert.equal((await req(seller+"/sales",200,ta)).sales.length,0);
   assert.equal((await req(seller+"/sales",200,ta)).sales.length,0);
+  await req(admin+"/sales/"+sale.id+"/payment",503,ad,"POST",{reference:"fixture-blocked"});
+  t.mock.method(paymentLock, "assertOpen", () => {});
   await req(admin+"/sales/"+sale.id+"/payment",204,ad,"POST",{reference:"fixture-pix"});
   assert.equal((await req(seller+"/sales",200,tb)).sales[0].commission,null);
   const issuance="/api/admin/certificate-sales/orders/"+order.id+"/issuance";

@@ -1,3 +1,4 @@
+import { paymentsAvailable } from "../../services/paymentAvailability";
 import { useEffect, useState, type FormEvent } from "react";
 import { apiRequest } from "../../services/apiClient";
 
@@ -120,7 +121,7 @@ export default function CertificateSalesPanel() {
         <p>Pagamento: {order.payment_status ?? order.payment_state} {order.method} · Emissão: {order.issuance_state} · {money(order.price_cents)} · Comissão: {money(order.commission_cents)}</p>
         <div className="flex flex-wrap gap-2">
           <button className={button} type="button" onClick={() => void showContact(order.id)}>Ver contato</button>
-          {import.meta.env.DEV && order.price_cents !== null && order.issuance_state === "awaiting_payment" &&
+          {paymentsAvailable && import.meta.env.DEV && order.price_cents !== null && order.issuance_state === "awaiting_payment" &&
             <button className={button} type="button" disabled={busy} onClick={() => void startTestCheckout(order.id)}>
               Preparar checkout de homologação
             </button>}

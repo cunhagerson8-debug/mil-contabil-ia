@@ -1,3 +1,4 @@
+import { paymentLock } from "../services/payment-lock.js";
 import { z } from "zod";
 import type { PoolClient } from "pg";
 import {
@@ -141,7 +142,7 @@ function publicSubscription<T extends CompanySubscriptionRow>(
   subscription: T,
 ): Omit<T, "checkout_idempotency_key" | "previous_paid_period"> {
   const { checkout_idempotency_key: _checkoutKey, previous_paid_period: _previousPaidPeriod, ...publicFields } = subscription;
-  return publicFields;
+  return { ...publicFields, checkout_url: null };
 }
 
 function isValidBillingEmail(value: string | null): value is string {
@@ -165,6 +166,10 @@ async function cancelCompanySubscription(
     throw new ConflictError("Retome o checkout em andamento antes de cancelar a assinatura.");
   }
   const { id, firm_id: firmId, company_id: companyId } = existing;
+  // Never record a local cancellation while the provider update is blocked.
+  if (existing.external_preapproval_id) {
+    paymentLock.assertOpen("Cancelamento remoto indispon\u00edvel. A assinatura permanece inalterada. Contate o suporte.");
+  }
   const updated = await companyBillingRepository.cancel(client, id, firmId, atPeriodEnd);
   if (!updated) throw new NotFoundError("Assinatura", id);
 
@@ -427,6 +432,7 @@ export const companyBillingService = {
     const firmId = requireFirmOwner(ctx);
     const actorUserId = uuid.parse(ctx.userId);
     const input = companyRequestSchema.parse(payload);
+    paymentLock.assertOpen();
     const gateway = getMercadoPagoClient();
 
     const prepared = await withPlatformContext(async (client) => {

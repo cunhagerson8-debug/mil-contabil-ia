@@ -1,4 +1,5 @@
-﻿import { randomUUID, createHmac } from "node:crypto";
+import { paymentLock } from "../src/services/payment-lock.js";
+import { randomUUID, createHmac } from "node:crypto";
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { PreApproval } from "mercadopago";
@@ -43,6 +44,7 @@ const input = { firmId: firmB, planId, currentPeriodStart: "2030-01-01", current
 
 for (const initialStatus of ["past_due", "paused", "cancelled"]) {
   test(`regularização de ${initialStatus} mantém a assinatura anterior e reutiliza o checkout`, async (t) => {
+    t.mock.method(paymentLock, "assertOpen", () => {});
     const companyId = randomUUID();
     const payload = { companyId, planCode: "essential" };
     const previous = {
@@ -458,4 +460,32 @@ test("falha ao registrar auditoria reverte a transação administrativa", async 
   await assert.rejects(service.cancel(admin, subscriptionB.id), /falha de auditoria simulada/);
   assert.equal(calls.at(-1)?.sql, "ROLLBACK");
   assert.equal(calls.some(({ sql }) => sql === "COMMIT"), false);
+});
+
+test("payment lock prevents dispatch even with configured credentials", async () => {
+  const { getMercadoPagoClient } = await import("../src/services/company-billing-mercadopago.client.js");
+  const { createSandboxCertificateCheckout } = await import("../src/services/certificate-test-checkout.js");
+  const blocked = /Pagamentos indispon/u;
+  await assert.rejects(companyBillingService.startCheckout(ownerA, { companyId: randomUUID(), planCode: "essential" }), blocked);
+  await assert.rejects(createSandboxCertificateCheckout(randomUUID(), randomUUID()), blocked);
+  const sdk = getMercadoPagoClient();
+  assert.throws(() => sdk.createPreapproval({} as never, "fixture"), blocked);
+  assert.throws(() => sdk.updatePreapproval("fixture", {} as never, "fixture"), blocked);
+});
+
+test("locked remote cancellation leaves local subscription and queue untouched", async (t) => {
+  const { client } = mockClient(true);
+  replaceConnect(t, adminPool, async () => client);
+  const id = randomUUID();
+  t.mock.method(billing, "findForUpdate", async () => ({
+    id, firm_id: firmA, company_id: randomUUID(), status: "active",
+    current_period_end: new Date(Date.now() + 86400000), external_preapproval_id: "fixture-contract",
+  }));
+  const cancel = t.mock.method(billing, "cancel", async () => assert.fail("unexpected write"));
+  const enqueue = t.mock.method(jobs, "enqueue", async () => assert.fail("unexpected job"));
+  for (const atPeriodEnd of [false, true]) {
+    await assert.rejects(companyBillingService.cancel(ownerA, id, { atPeriodEnd }), /Cancelamento remoto/);
+  }
+  assert.equal(cancel.mock.callCount(), 0);
+  assert.equal(enqueue.mock.callCount(), 0);
 });
