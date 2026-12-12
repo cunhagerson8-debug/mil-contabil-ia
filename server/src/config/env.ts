@@ -5,7 +5,10 @@
 // requisição.
 // =============================================================================
 import "dotenv/config";
-import { areBackgroundJobsDisabled } from "./background-jobs.js";
+import { getBackgroundJobSettings } from "./background-jobs.js";
+
+const backgroundJobs = getBackgroundJobSettings(process.env);
+const nodeEnv = process.env.NODE_ENV ?? "development";
 
 const inviteTokenTtlHours = Number(process.env.INVITE_TOKEN_TTL_HOURS ?? 72);
 
@@ -50,11 +53,14 @@ export const env = {
   bcryptSaltRounds: Number(process.env.BCRYPT_SALT_ROUNDS ?? 12),
   inviteTokenTtlHours,
 
-  port: Number(process.env.PORT ?? 4000),
-  nodeEnv: process.env.NODE_ENV ?? "development",
+  port: nodeEnv === "test" ? 4000 : Number(process.env.PORT ?? 4000),
+  host: nodeEnv === "test" ? "127.0.0.1" : undefined,
+  nodeEnv,
   corsOrigin: process.env.CORS_ORIGIN ?? "http://localhost:3000",
   geminiApiKey: required("GEMINI_API_KEY"),
-  disableBackgroundJobs: areBackgroundJobsDisabled(process.env.DISABLE_BACKGROUND_JOBS),
+  backgroundJobs,
+  passwordResetJobEnabled: backgroundJobs.passwordReset,
+  passwordResetAppUrl: process.env.PASSWORD_RESET_APP_URL?.trim() || undefined,
   // Opcional no boot: sem a chave, apenas o envio de e-mail falha (de forma tratada).
   resendApiKey: process.env.RESEND_API_KEY?.trim() || undefined,
   mercadoPagoAccessToken: process.env.MERCADO_PAGO_ACCESS_TOKEN?.trim() || undefined,

@@ -38,9 +38,10 @@ import {
 import {
   getMercadoPagoCheckoutSettings,
   getMercadoPagoClient,
+  type ProviderPreapproval,
 } from "./company-billing-mercadopago.client.js";
 import {
-  createMercadoPagoCheckout,
+  buildPreapprovalCheckout,
   safeMercadoPagoErrorCode,
 } from "./company-billing-mercadopago.mapping.js";
 import {
@@ -138,8 +139,8 @@ async function assertNoUnresolvedProviderSubscription(
 
 function publicSubscription<T extends CompanySubscriptionRow>(
   subscription: T,
-): Omit<T, "checkout_idempotency_key"> {
-  const { checkout_idempotency_key: _checkoutKey, ...publicFields } = subscription;
+): Omit<T, "checkout_idempotency_key" | "previous_paid_period"> {
+  const { checkout_idempotency_key: _checkoutKey, previous_paid_period: _previousPaidPeriod, ...publicFields } = subscription;
   return publicFields;
 }
 
@@ -148,8 +149,82 @@ function isValidBillingEmail(value: string | null): value is string {
     && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
 }
 
-function renewalJobKey(subscriptionId: string, periodEnd: Date): string {
+export function renewalJobKey(subscriptionId: string, periodEnd: Date): string {
   return `renewal:${subscriptionId}:${periodEnd.toISOString().replace(/[-:]/g, "")}`;
+}
+
+async function cancelCompanySubscription(
+  client: PoolClient,
+  existing: CompanySubscriptionRow,
+  actorUserId: string,
+  atPeriodEnd: boolean,
+  regularization = false,
+) {
+  if ((existing.checkout_dispatched_at || existing.provider_status === "checkout_creating")
+    && !existing.external_preapproval_id) {
+    throw new ConflictError("Retome o checkout em andamento antes de cancelar a assinatura.");
+  }
+  const { id, firm_id: firmId, company_id: companyId } = existing;
+  const updated = await companyBillingRepository.cancel(client, id, firmId, atPeriodEnd);
+  if (!updated) throw new NotFoundError("Assinatura", id);
+
+  const metadata = { atPeriodEnd, ...(regularization ? { regularization: true } : {}) };
+  await companyBillingRepository.addHistory(client, historyFor(
+    updated,
+    actorUserId,
+    atPeriodEnd ? "cancellation_scheduled" : "cancelled",
+    {
+      previousStatus: existing.status,
+      effectiveAt: atPeriodEnd && existing.current_period_end
+        ? new Date(existing.current_period_end)
+        : new Date(),
+      metadata,
+    },
+  ));
+  await companyBillingRepository.recordAudit(client, firmId, actorUserId, id, "update", "cancel", metadata);
+  if (updated.external_preapproval_id) {
+    await companyBillingJobsRepository.enqueue(client, {
+      jobType: "cancel_provider_subscription",
+      idempotencyKey: `cancel:${id}`,
+      subscriptionId: id,
+      firmId,
+      companyId,
+      payload: { ...metadata, requestedAtPeriodEnd: atPeriodEnd },
+    });
+  }
+  return updated;
+}
+
+export async function bindProviderCheckout(
+  client: PoolClient,
+  subscription: CompanySubscriptionRow,
+  remote: ProviderPreapproval,
+  actorUserId: string | null,
+) {
+  const { id, firm_id: firmId, company_id: companyId } = subscription;
+  if (!remote.id || remote.external_reference !== id) {
+    throw new ConflictError("O checkout remoto não pertence à tentativa local.");
+  }
+  const updated = await companyBillingRepository.saveCheckoutLink(
+    client, id, firmId, companyId, remote.id, remote.init_point ?? null,
+  );
+  if (!updated) throw new ConflictError("O checkout remoto conflita com a assinatura local.");
+  if (!subscription.external_preapproval_id) {
+    await companyBillingRepository.recordAudit(client, firmId, actorUserId, id,
+      "update", "mercadopago_checkout_linked", { externalPreapprovalId: remote.id });
+  }
+  if (["canceled", "cancelled"].includes(remote.status ?? "")) {
+    return await companyBillingRepository.updateProviderSubscriptionState(client, id, firmId, companyId, {
+      providerStatus: "canceled", localStatus: "cancelled",
+    }) ?? updated;
+  }
+  if (["cancelled", "expired"].includes(updated.status)) {
+    await companyBillingJobsRepository.enqueue(client, {
+      jobType: "cancel_provider_subscription", idempotencyKey: `cancel:${id}`,
+      subscriptionId: id, firmId, companyId, payload: { reason: "checkout_reconciled_after_closure" },
+    });
+  }
+  return updated;
 }
 
 export const companyBillingService = {
@@ -167,7 +242,11 @@ export const companyBillingService = {
       const company = await companyRepository.findByIdForFirm(client, id, firmId);
       if (!company) throw new NotFoundError("Empresa", id);
       const subscription = await companyBillingRepository.findByCompany(client, firmId, id);
-      return subscription ? publicSubscription(subscription) : null;
+      if (!subscription) return null;
+      return {
+        ...publicSubscription(subscription),
+        operations_restricted: await companyBillingRepository.operationsRestricted(client, id),
+      };
     });
   },
 
@@ -291,6 +370,10 @@ export const companyBillingService = {
         throw new ConflictError("A empresa já possui uma assinatura vigente.");
       }
 
+      if (await companyBillingRepository.findByCompany(client, firmId, input.companyId)) {
+        throw new ConflictError("Uma empresa com assinatura encerrada precisa contratar para voltar a operar.");
+      }
+
       const { start: trialStartedAt, end: trialEndsAt } = createTrialWindow(
         new Date(),
         durationDays,
@@ -344,178 +427,109 @@ export const companyBillingService = {
     const firmId = requireFirmOwner(ctx);
     const actorUserId = uuid.parse(ctx.userId);
     const input = companyRequestSchema.parse(payload);
-    const checkoutSettings = getMercadoPagoCheckoutSettings();
     const gateway = getMercadoPagoClient();
 
     const prepared = await withPlatformContext(async (client) => {
-      const company = await companyRepository.findByIdForFirm(
-        client,
-        input.companyId,
-        firmId,
-      );
+      await companyBillingRepository.lockCompanyCheckout(client, input.companyId, firmId);
+      const company = await companyRepository.findByIdForFirm(client, input.companyId, firmId);
       if (!company) throw new NotFoundError("Empresa", input.companyId);
+      let current = await companyBillingRepository.findCurrentForCompany(client, firmId, input.companyId);
       await assertNoUnresolvedProviderSubscription(client, firmId, input.companyId);
-      if (!isValidBillingEmail(company.email)) {
-        throw new ValidationError(
-          "Cadastre um e-mail de cobrança válido nos dados da empresa antes de contratar.",
-        );
+      let previous = current ? null : await companyBillingRepository.findByCompany(client, firmId, input.companyId);
+      if (current && ["past_due", "paused"].includes(current.status)) {
+        const { employeeCount } = await getCompanyBillingQuote(client, firmId, input.companyId, input.planCode);
+        requireChargeablePrice(input.planCode, employeeCount);
+        if (!isValidBillingEmail(company.email)) throw new ValidationError("Cadastre um e-mail de cobrança válido antes de contratar.");
+        previous = await cancelCompanySubscription(client, current, actorUserId, false, true);
+        if (previous.external_preapproval_id
+          && !["cancelled", "canceled"].includes(previous.provider_status ?? "")) return null;
+        current = null;
+      }
+      if (current && (!["pending", "trialing"].includes(current.status)
+        || current.plan_code !== input.planCode || current.cancel_at_period_end)) {
+        throw new ConflictError("A empresa já possui uma assinatura ou checkout incompatível com o plano solicitado.");
+      }
+      if (current?.external_preapproval_id) return { subscription: current };
+      if (current && (current.checkout_dispatched_at || current.provider_status === "checkout_creating")) {
+        const saved = await companyBillingJobsRepository.findCheckoutRequest(client, current.id);
+        return { subscription: current, payerEmail: typeof saved.payerEmail === "string" ? saved.payerEmail : undefined };
       }
 
-      const current = await companyBillingRepository.findCurrentForCompany(
-        client,
-        firmId,
-        input.companyId,
-      );
-      if (current) {
-        if (
-          !["pending", "trialing"].includes(current.status)
-          || current.plan_code !== input.planCode
-        ) {
-          throw new ConflictError(
-            "A empresa já possui uma assinatura ou checkout pendente para outro plano.",
-          );
-        }
-        if (current.external_preapproval_id) {
-          return {
-            subscription: current,
-            payerEmail: company.email,
-            alreadyCreated: true,
-          };
-        }
-      }
-
-      const { employeeCount } = await getCompanyBillingQuote(
-        client,
-        firmId,
-        input.companyId,
-        input.planCode,
-      );
-      const pricing = requireChargeablePrice(input.planCode, employeeCount);
+      if (!isValidBillingEmail(company.email)) throw new ValidationError("Cadastre um e-mail de cobrança válido antes de contratar.");
+      const { employeeCount } = await getCompanyBillingQuote(client, firmId, input.companyId, input.planCode);
+      const { totalAmountCents } = requireChargeablePrice(input.planCode, employeeCount);
       const subscription = current
         ? await companyBillingRepository.refreshPendingCheckout(
-            client,
-            current.id,
-            firmId,
-            input.companyId,
-            input.planCode,
-            employeeCount,
-            pricing.totalAmountCents,
+            client, current.id, firmId, input.companyId, input.planCode, employeeCount, totalAmountCents,
           )
         : await companyBillingRepository.create(client, {
-            firmId,
-            companyId: input.companyId,
-            planCode: input.planCode,
-            status: "pending",
-            employeeCount,
-            amountCents: pricing.totalAmountCents,
+            firmId, companyId: input.companyId, planCode: input.planCode, status: "pending",
+            employeeCount, amountCents: totalAmountCents,
           });
-      if (!subscription) {
-        throw new ConflictError("O checkout foi alterado por outra solicitação.");
-      }
+      if (!subscription) throw new ConflictError("O checkout foi alterado por outra solicitação.");
 
-      await companyBillingRepository.recordAudit(
-        client,
-        firmId,
-        actorUserId,
-        subscription.id,
-        current ? "update" : "insert",
-        "request_mercadopago_checkout",
-        {
-          planCode: input.planCode,
-          employeeCount,
-          amountCents: pricing.totalAmountCents,
-        },
-      );
+      const request = buildPreapprovalCheckout(subscription, company.email, getMercadoPagoCheckoutSettings());
+      await companyBillingRepository.markCheckoutDispatched(client, subscription.id, firmId);
+      await companyBillingJobsRepository.enqueue(client, {
+        jobType: "reconcile_checkout",
+        idempotencyKey: "checkout:" + subscription.id,
+        subscriptionId: subscription.id, firmId, companyId: input.companyId,
+        availableAt: new Date(Date.now() + 30_000),
+        payload: { payerEmail: request.body.payer_email, request },
+      });
+      await companyBillingRepository.recordAudit(client, firmId, actorUserId, subscription.id,
+        current ? "update" : "insert", "request_mercadopago_checkout",
+        { planCode: input.planCode, employeeCount, amountCents: totalAmountCents });
       if (!current) {
-        await companyBillingRepository.addHistory(client, historyFor(
-          subscription,
-          actorUserId,
-          "subscription_created",
-          { metadata: { paymentProvider: "mercadopago" } },
-        ));
+        await companyBillingRepository.addHistory(client, historyFor(subscription, actorUserId, "subscription_created", {
+          metadata: { paymentProvider: "mercadopago", ...(previous ? { previousSubscriptionId: previous.id } : {}) },
+        }));
       }
-      return {
-        subscription,
-        payerEmail: company.email,
-        alreadyCreated: false,
-      };
+      return { subscription, payerEmail: request.body.payer_email, request };
     });
-
-    let checkout: { externalPreapprovalId: string; checkoutUrl: string };
-    try {
-      if (prepared.alreadyCreated && prepared.subscription.external_preapproval_id) {
-        const remote = await gateway.getPreapproval(
-          prepared.subscription.external_preapproval_id,
-        );
-        if (
-          remote.id !== prepared.subscription.external_preapproval_id
-          || remote.external_reference !== prepared.subscription.id
-          || !remote.init_point
-        ) {
-          throw new Error("O checkout remoto não corresponde à assinatura local.");
-        }
-        checkout = {
-          externalPreapprovalId: remote.id,
-          checkoutUrl: remote.init_point,
-        };
-      } else {
-        checkout = await createMercadoPagoCheckout(
-          prepared.subscription,
-          prepared.payerEmail,
-          checkoutSettings,
-          gateway,
-        );
-      }
-    } catch (error) {
-      const errorCode = safeMercadoPagoErrorCode(error);
-      await withPlatformContext((client) =>
-        companyBillingRepository.recordAudit(
-          client,
-          firmId,
-          actorUserId,
-          prepared.subscription.id,
-          "update",
-          "mercadopago_checkout_failed",
-          { errorCode },
-        ));
-      throw new ServiceUnavailableError(
-        "Não foi possível iniciar o checkout Mercado Pago. Tente novamente.",
-      );
+    if (!prepared) {
+      throw new ConflictError("A assinatura anterior está sendo encerrada no Mercado Pago. Tente regularizar após a confirmação.");
     }
 
-    const saved = await withPlatformContext(async (client) => {
-      const subscription = await companyBillingRepository.saveCheckoutLink(
-        client,
-        prepared.subscription.id,
-        firmId,
-        input.companyId,
-        checkout.externalPreapprovalId,
-        checkout.checkoutUrl,
-      );
-      if (!subscription) {
-        throw new ConflictError("O checkout remoto conflita com a assinatura local.");
+    const { subscription, payerEmail, request } = prepared;
+    let remote: ProviderPreapproval | null = null;
+    try {
+      if (subscription.external_preapproval_id) {
+        remote = await gateway.getPreapproval(subscription.external_preapproval_id);
+      } else if (request) {
+        try {
+          remote = await gateway.createPreapproval(request.body, request.idempotencyKey);
+        } catch {
+          // A failed response does not prove the request failed at Mercado Pago.
+          remote = await gateway.findPreapprovalByReference(subscription.id, payerEmail);
+        }
+      } else {
+        remote = await gateway.findPreapprovalByReference(subscription.id, payerEmail);
       }
-      await companyBillingRepository.recordAudit(
-        client,
-        firmId,
-        actorUserId,
-        subscription.id,
-        "update",
-        "mercadopago_checkout_created",
-        { externalPreapprovalId: checkout.externalPreapprovalId },
-      );
-      return subscription;
+    } catch (error) {
+      await withPlatformContext((client) => companyBillingRepository.recordAudit(
+        client, firmId, actorUserId, subscription.id, "update", "mercadopago_checkout_reconciliation_pending",
+        { errorCode: safeMercadoPagoErrorCode(error) },
+      ));
+    }
+    if (!remote) {
+      throw new ServiceUnavailableError("O resultado do checkout está em conciliação. Aguarde e consulte novamente.");
+    }
+    const confirmed = remote;
+    const saved = await withPlatformContext(async (client) => {
+      const current = await companyBillingRepository.findForUpdate(client, subscription.id, firmId);
+      if (!current) throw new NotFoundError("Assinatura", subscription.id);
+      return bindProviderCheckout(client, current, confirmed, actorUserId);
     });
-
+    if (!["pending", "trialing"].includes(saved.status) || saved.cancel_at_period_end || !saved.checkout_url) {
+      throw new ConflictError("O contrato foi conciliado, mas não tem um checkout disponível.");
+    }
     return {
-      subscription: publicSubscription(saved),
-      checkoutUrl: checkout.checkoutUrl,
-      pricing: calculateCompanyMonthlyPrice(
-        planCodeSchema.parse(saved.plan_code),
-        saved.employee_count,
-      ),
+      subscription: publicSubscription(saved), checkoutUrl: saved.checkout_url,
+      pricing: calculateCompanyMonthlyPrice(planCodeSchema.parse(saved.plan_code), saved.employee_count),
     };
   },
+
 
   async schedulePlanChange(
     ctx: TenantContext,
@@ -535,6 +549,9 @@ export const companyBillingService = {
         existing.current_period_end,
         existing.cancel_at_period_end,
       );
+      if (await companyBillingJobsRepository.hasFrozenRenewalQuote(client, renewalJobKey(id, new Date(periodEnd)))) {
+        throw new ConflictError("O valor deste ciclo já foi enviado para preparação. Aguarde a renovação antes de mudar o plano.");
+      }
       if (existing.pending_plan_code === planCode) {
         throw new ConflictError("Este plano já está agendado para a próxima renovação.");
       }
@@ -624,7 +641,7 @@ export const companyBillingService = {
         subscriptionId: existing.id,
         firmId,
         companyId: existing.company_id,
-        payload: { reason: "manual_renewal_preparation" },
+        payload: { reason: "manual_renewal_preparation", periodEnd: periodEnd.toISOString() },
       });
       await companyBillingRepository.recordAudit(
         client,
@@ -664,47 +681,7 @@ export const companyBillingService = {
       if (!existing) throw new NotFoundError("Assinatura", id);
       assertCanCancel(existing.status, existing.current_period_end !== null, atPeriodEnd);
 
-      const updated = await companyBillingRepository.cancel(
-        client,
-        id,
-        firmId,
-        atPeriodEnd,
-      );
-      if (!updated) throw new NotFoundError("Assinatura", id);
-
-      await companyBillingRepository.addHistory(client, historyFor(
-        updated,
-        actorUserId,
-        atPeriodEnd ? "cancellation_scheduled" : "cancelled",
-        {
-          previousPlanCode: existing.plan_code,
-          previousStatus: existing.status,
-          newStatus: updated.status,
-          effectiveAt: atPeriodEnd && existing.current_period_end
-            ? new Date(existing.current_period_end)
-            : new Date(),
-          metadata: { atPeriodEnd },
-        },
-      ));
-      await companyBillingRepository.recordAudit(
-        client,
-        firmId,
-        actorUserId,
-        id,
-        "update",
-        "cancel",
-        { atPeriodEnd },
-      );
-      if (updated.external_preapproval_id) {
-        await companyBillingJobsRepository.enqueue(client, {
-          jobType: "cancel_provider_subscription",
-          idempotencyKey: `cancel:${updated.id}`,
-          subscriptionId: updated.id,
-          firmId,
-          companyId: updated.company_id,
-          payload: { requestedAtPeriodEnd: atPeriodEnd },
-        });
-      }
+      const updated = await cancelCompanySubscription(client, existing, actorUserId, atPeriodEnd);
       return publicSubscription(updated);
     });
   },

@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Company } from "../../types";
+import { companiesApi, type CertificateRegistration } from "../../../../services/companiesApi";
 import { generateCertificatePDF } from "../../reports/GenerateCertificatePDF";
 import { analyzeCertificate, type CertificateStatus } from "../../services/CertificateAnalyzer";
 
@@ -9,13 +10,14 @@ interface Props {
 
 type CertificateAction = "import" | "export" | "renew" | "save";
 
-const statusStyles: Record<CertificateStatus, string> = {
+const statusStyles: Record<CertificateStatus | "Ainda não vigente", string> = {
   "Não cadastrado": "bg-slate-100 text-slate-700",
   "Dados incompletos": "bg-amber-100 text-amber-800",
   "Válido": "bg-green-100 text-green-800",
   "Próximo do vencimento": "bg-amber-100 text-amber-800",
   "Vencido": "bg-red-100 text-red-800",
   "Revogado": "bg-red-100 text-red-800",
+  "Ainda não vigente": "bg-slate-100 text-slate-700",
 };
 
 function formatDate(value: string | null): string {
@@ -31,6 +33,20 @@ export default function CertificateTab({ company }: Props) {
     action: CertificateAction;
     message: string;
   } | null>(null);
+  const [history, setHistory] = useState<{
+    companyId: string;
+    records: CertificateRegistration[] | null;
+  } | null>(null);
+  const companyId = company.id;
+  useEffect(() => {
+    let active = true;
+    companiesApi.listCertificateRegistrations(companyId).then(
+      (records) => { if (active) setHistory({ companyId, records }); },
+      () => { if (active) setHistory({ companyId, records: null }); },
+    );
+    return () => { active = false; };
+  }, [companyId]);
+  const currentHistory = history?.companyId === companyId ? history : null;
   const analysis = analyzeCertificate(company);
 
   function reportUnavailable(action: CertificateAction, message: string) {
@@ -204,10 +220,39 @@ export default function CertificateTab({ company }: Props) {
       </section>
 
       <section className="rounded-xl border bg-white p-6 shadow-sm">
-        <h3 className="text-lg font-bold">📜 Histórico do Certificado</h3>
-        <p className="mt-3 rounded-lg bg-slate-50 p-4 text-sm text-slate-600">
-          O histórico real ainda não está integrado a esta tela. Nenhum evento simulado está sendo exibido.
-        </p>
+        <h3 className="text-lg font-bold">📜 Histórico de cadastros de certificados</h3>
+        {!currentHistory ? (
+          <p role="status" className="mt-3 text-sm text-slate-600">Carregando cadastros…</p>
+        ) : currentHistory.records === null ? (
+          <p role="alert" className="mt-3 text-sm text-red-700">Não foi possível carregar os cadastros.</p>
+        ) : currentHistory.records.length === 0 ? (
+          <p className="mt-3 text-sm text-slate-600">Nenhum certificado cadastrado para esta empresa.</p>
+        ) : (
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b text-slate-600">
+                <tr>
+                  <th scope="col" className="p-2">Titular</th>
+                  <th scope="col" className="p-2">CNPJ</th>
+                  <th scope="col" className="p-2">Validade</th>
+                  <th scope="col" className="p-2">Data de cadastro</th>
+                  <th scope="col" className="p-2">Situação</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {currentHistory.records.map((record) => (
+                  <tr key={record.id}>
+                    <td className="p-2">{record.titular}</td>
+                    <td className="whitespace-nowrap p-2">{record.cnpj}</td>
+                    <td className="whitespace-nowrap p-2">{formatDate(record.validFrom)} a {formatDate(record.validUntil)}</td>
+                    <td className="whitespace-nowrap p-2">{new Date(record.createdAt).toLocaleDateString("pt-BR")}</td>
+                    <td className="p-2"><span className={`inline-block rounded-full px-3 py-1 ${statusStyles[record.status]}`}>{record.status}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       <section className="rounded-xl border bg-white p-6 shadow-sm">

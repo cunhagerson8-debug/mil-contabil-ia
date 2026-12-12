@@ -4,9 +4,6 @@ import type {
 import type {
   MercadoPagoCheckoutSettings,
 } from "./company-billing-mercadopago.client.js";
-import type {
-  CompanyBillingMercadoPagoClient,
-} from "./company-billing-mercadopago.client.js";
 import { ValidationError } from "../utils/errors.js";
 
 export function buildPreapprovalCheckout(
@@ -37,6 +34,7 @@ export function buildPreapprovalCheckout(
       payer_email: normalizedEmail,
       back_url: settings.backUrl,
       notification_url: settings.notificationUrl,
+      status: "pending",
       auto_recurring: {
         frequency: 1,
         frequency_type: "months",
@@ -106,28 +104,4 @@ export function safeMercadoPagoErrorCode(error: unknown): string {
     return "invalid_webhook_signature";
   }
   return "mercadopago_request_failed";
-}
-
-export async function createMercadoPagoCheckout(
-  subscription: CompanySubscriptionRow,
-  payerEmail: string,
-  settings: MercadoPagoCheckoutSettings,
-  client: CompanyBillingMercadoPagoClient,
-): Promise<{ externalPreapprovalId: string; checkoutUrl: string }> {
-  const request = buildPreapprovalCheckout(subscription, payerEmail, settings);
-  const response = await client.createPreapproval(
-    request.body,
-    request.idempotencyKey,
-  );
-  if (
-    !response.id
-    || response.external_reference !== subscription.id
-    || !response.init_point
-  ) {
-    throw new Error("O Mercado Pago retornou uma assinatura sem os identificadores esperados.");
-  }
-  return {
-    externalPreapprovalId: response.id,
-    checkoutUrl: response.init_point,
-  };
 }

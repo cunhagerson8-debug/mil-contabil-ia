@@ -30,10 +30,19 @@ export interface PortalMessageDto {
   clientId: string;
   assunto: string;
   corpo: string;
-  remetente: string;
-  status: string;
+  remetente: "escritorio" | "cliente";
+  status: "enviada" | "lida" | "respondida" | "aguardando";
   respostaId?: string;
   data: string;
+}
+
+type PortalMessageResponse = Omit<PortalMessageDto, "clientId" | "respostaId"> & {
+  client_id: string;
+  resposta_id: string | null;
+};
+
+function messageFromResponse({ id, client_id, assunto, corpo, remetente, status, data, resposta_id }: PortalMessageResponse): PortalMessageDto {
+  return { id, clientId: client_id, assunto, corpo, remetente, status, data, respostaId: resposta_id ?? undefined };
 }
 
 export const portalApi = {
@@ -66,17 +75,17 @@ export const portalApi = {
 
   // Messages
   async listMessages(clientId: string) {
-    const res = await apiRequest<{ messages: PortalMessageDto[] }>(`/api/portal/messages/${clientId}`);
-    return res.messages;
+    const res = await apiRequest<{ messages: PortalMessageResponse[] }>(`/api/portal/messages/${clientId}`);
+    return res.messages.map(messageFromResponse);
   },
 
-  async createMessage(data: { clientId: string; assunto: string; corpo: string; remetente: string; respostaId?: string }) {
-    const res = await apiRequest<{ message: PortalMessageDto }>("/api/portal/messages", { method: "POST", body: data });
-    return res.message;
+  async createMessage(data: { clientId: string; assunto: string; corpo: string; remetente: PortalMessageDto["remetente"]; respostaId?: string }) {
+    const res = await apiRequest<{ message: PortalMessageResponse }>("/api/portal/messages", { method: "POST", body: data });
+    return messageFromResponse(res.message);
   },
 
-  async updateMessageStatus(id: string, status: string) {
-    const res = await apiRequest<{ message: PortalMessageDto }>(`/api/portal/messages/${id}/status`, { method: "PATCH", body: { status } });
-    return res.message;
+  async updateMessageStatus(id: string, status: "lida") {
+    const res = await apiRequest<{ message: PortalMessageResponse }>(`/api/portal/messages/${id}/status`, { method: "PATCH", body: { status } });
+    return messageFromResponse(res.message);
   },
 };

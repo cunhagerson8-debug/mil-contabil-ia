@@ -14,19 +14,22 @@ subscriptionsRouter.use(requireAuth);
 
 subscriptionsRouter.get(
   "/",
-  requireRole("platform_admin", "firm_owner", "accountant"),
+  requireRole("platform_admin", "firm_owner"),
   subscriptionController.list
 );
 
 subscriptionsRouter.get(
   "/current",
-  requireRole("platform_admin", "firm_owner", "accountant"),
+  requireRole("firm_owner"),
   subscriptionController.getCurrent
 );
 
+subscriptionsRouter.get("/invoices", requireRole("firm_owner"), subscriptionController.listInvoices);
+subscriptionsRouter.get("/invoices/:id", requireRole("firm_owner"), subscriptionController.getInvoice);
+
 subscriptionsRouter.get(
   "/:id",
-  requireRole("platform_admin", "firm_owner", "accountant"),
+  requireRole("platform_admin", "firm_owner"),
   subscriptionController.getById
 );
 

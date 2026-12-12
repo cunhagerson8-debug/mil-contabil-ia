@@ -9,6 +9,14 @@ import {
 } from "../validators/firm.validators.js";
 
 export const adminFirmController = {
+  async dashboard(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      res.json(await firmService.dashboardForPlatformAdmin(req.tenantContext!));
+    } catch (error) {
+      next(error);
+    }
+  },
+
   async list(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       res.json({ firms: await firmService.listForPlatformAdmin(req.tenantContext!) });

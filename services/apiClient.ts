@@ -2,7 +2,7 @@
 // Cliente HTTP genérico para a API do MIL Contábil IA.
 // -----------------------------------------------------------------------------
 // Ponto único de integração com o backend (server/). Centraliza:
-//   * Base URL (configurável via VITE_API_URL, default localhost:4000)
+//   * Base URL (configurável via VITE_API_URL, padrão da origem da página)
 //   * Injeção do header Authorization a partir do token de sessão
 //   * Normalização de erros: a API sempre responde { error: string } em
 //     falhas — aqui isso é traduzido para um Error JS comum, que os
@@ -10,7 +10,8 @@
 //     precisam deixar propagar.
 // =============================================================================
 
-const API_BASE_URL = (import.meta as any).env?.VITE_API_URL ?? window.location.origin;
+const API_BASE_URL = ((import.meta as any).env?.VITE_API_URL?.trim() || window.location.origin)
+  .replace(/\/+$/, "");
 
 export class ApiError extends Error {
   status: number;

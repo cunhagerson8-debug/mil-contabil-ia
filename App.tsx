@@ -64,9 +64,7 @@ import { taxObligationsApi } from "./services/taxObligationsApi";
 import { invoicesApi } from "./services/invoicesApi";
 import { alertsApi } from "./services/alertsApi";
 import { ApiError } from "./services/apiClient";
-import { Company } from "./modules/empresas/types";
-import { Client } from "./modules/clientes/types";
-import { TaxObligation } from "./modules/obrigacoes-fiscais/types";
+import { firmsApi, type PlatformDashboard } from "./services/firmsApi";
 import { integrationStatusList } from "./architecture/integrations";
 import { getMyFirmIdentity, FirmIdentity } from "./services/firmIdentityApi";
 
@@ -144,15 +142,18 @@ function PlatformDashboardHome({ onNavigate }: { onNavigate: (section: AppSectio
   );
 }
 
-const OfficeDashboard = ({ onNavigate }: { onNavigate: (s: AppSection, opts?: { openCreateForm?: boolean }) => void }) => {
+const OfficeDashboard = ({ onNavigate, onGlobalAlertCount }: {
+  onNavigate: (s: AppSection, opts?: { openCreateForm?: boolean }) => void;
+  onGlobalAlertCount: (count: number) => void;
+}) => {
   const { user, canAccessCompany } = useAuth();
   const role = user!.role;
 
-  const [rawCompanies, setRawCompanies] = useState<Company[]>([]);
-  const [rawClients, setRawClients] = useState<Client[]>([]);
-  const [rawObrigacoes, setRawObrigacoes] = useState<TaxObligation[]>([]);
-  const [rawInvoices, setRawInvoices] = useState<any[]>([]);
-  const [rawAlerts, setRawAlerts] = useState<any[]>([]);
+  const [rawCompanies, setRawCompanies] = useState<PlatformDashboard["companies"]>([]);
+  const [rawClients, setRawClients] = useState<PlatformDashboard["clients"]>([]);
+  const [rawObrigacoes, setRawObrigacoes] = useState<PlatformDashboard["obligations"]>([]);
+  const [rawInvoices, setRawInvoices] = useState<PlatformDashboard["invoices"]>([]);
+  const [rawAlerts, setRawAlerts] = useState<PlatformDashboard["alerts"]>([]);
   const [dashboardLoading, setDashboardLoading] = useState(true);
   const [dashboardError, setDashboardError] = useState<string | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -163,6 +164,18 @@ const OfficeDashboard = ({ onNavigate }: { onNavigate: (s: AppSection, opts?: { 
       setDashboardLoading(true);
       setDashboardError(null);
       try {
+        if (role === "platform_admin") {
+          const data = await firmsApi.dashboard();
+          if (!cancelled) {
+            setRawCompanies(data.companies);
+            setRawClients(data.clients);
+            setRawObrigacoes(data.obligations);
+            setRawInvoices(data.invoices);
+            setRawAlerts(data.alerts);
+            onGlobalAlertCount(data.alerts.filter((alert) => !alert.read).length);
+          }
+          return;
+        }
         const [companiesData, clientsData, obligationsData, invoicesData, alertsData] = await Promise.all([
           companiesApi.list(),
           clientsApi.list(),
@@ -187,7 +200,7 @@ const OfficeDashboard = ({ onNavigate }: { onNavigate: (s: AppSection, opts?: { 
     }
     load();
     return () => { cancelled = true; };
-  }, [loadAttempt, user?.id, user?.firmId]);
+  }, [loadAttempt, role, user?.id, user?.firmId, onGlobalAlertCount]);
 
   // Escopo multi-tenant: filtra cada dataset pelo acesso do usuário atual,
   // espelhando exatamente o que as RLS policies já fizeram no banco
@@ -679,9 +692,11 @@ function AuthenticatedShell() {
   const [activeSection, setActiveSection] = useState<AppSection>(AppSection.DASHBOARD);
   const [isSidebarOpen, setSidebarOpen] = useState(true);
   const [autoOpenInvoiceForm, setAutoOpenInvoiceForm] = useState(false);
-  const [rawAlerts, setRawAlerts] = useState<any[]>([]);
+  const [tenantAlertCount, setTenantAlertCount] = useState(0);
+  const [globalAlertCount, setGlobalAlertCount] = useState(0);
   const navItems = useNavItems();
   const isPlatformAdmin = user?.role === "platform_admin";
+  const unreadAlertCount = isPlatformAdmin ? globalAlertCount : tenantAlertCount;
   const firmDisplayName = isPlatformAdmin
     ? "MIL Contábil IA"
     : firmIdentity?.tradeName?.trim()
@@ -716,12 +731,10 @@ function AuthenticatedShell() {
     if (!user?.firmId || isPlatformAdmin) return;
     let active = true;
     alertsApi.list().then((data) => {
-      if (active) setRawAlerts(data);
-    }).catch(() => {
-      if (active) setRawAlerts([]);
-    });
+      if (active) setTenantAlertCount(data.filter((alert) => !alert.read).length);
+    }).catch(() => {});
     return () => { active = false; };
-  }, [activeSection, isPlatformAdmin, user?.firmId, user?.id]);
+  }, [activeSection, user?.id, user?.firmId, isPlatformAdmin]);
 
   // Navegação vinda do Dashboard (KPIs e Ações Rápidas) pode pedir para abrir
   // diretamente o formulário de criação ao chegar na seção de destino.
@@ -929,9 +942,9 @@ function AuthenticatedShell() {
                 className="relative p-2 hover:bg-slate-100 rounded-xl transition-colors"
               >
                 <Bell size={18} className="text-slate-500" />
-                {rawAlerts && rawAlerts.filter((a: any) => !a.read).length > 0 && (
+                {unreadAlertCount > 0 && (
                   <span className="absolute top-1 right-1 w-4 h-4 bg-red-500 text-white text-[9px] font-black rounded-full flex items-center justify-center">
-                    {rawAlerts.filter((a: any) => !a.read).length}
+                    {unreadAlertCount}
                   </span>
                 )}
               </button>
@@ -973,9 +986,10 @@ function AuthenticatedShell() {
             {activeSection === AppSection.DASHBOARD && (
               isPlatformAdmin
                 ? <PlatformDashboardHome onNavigate={navigateTo} />
-                : <OfficeDashboard key={user?.id} onNavigate={navigateTo} />
+                : <OfficeDashboard key={user?.id} onNavigate={navigateTo} onGlobalAlertCount={setGlobalAlertCount} />
             )}
             {activeSection === AppSection.EMPRESAS           && <PermissionGuard section={AppSection.EMPRESAS}><Empresas /></PermissionGuard>}
+            {activeSection === AppSection.ABERTURA_EMPRESA && <PermissionGuard section={AppSection.ABERTURA_EMPRESA}><AberturaEmpresa /></PermissionGuard>}
             {activeSection === AppSection.CLIENTES           && <PermissionGuard section={AppSection.CLIENTES}><Clientes /></PermissionGuard>}
             {activeSection === AppSection.OBRIGACOES_FISCAIS && <PermissionGuard section={AppSection.OBRIGACOES_FISCAIS}><ObrigacoesFiscais /></PermissionGuard>}
             {activeSection === AppSection.NOTAS_FISCAIS      && <PermissionGuard section={AppSection.NOTAS_FISCAIS}><NotasFiscais autoOpenForm={autoOpenInvoiceForm} /></PermissionGuard>}

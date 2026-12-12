@@ -87,8 +87,9 @@ export const portalController = {
 
   async updateMessageStatus(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const { status } = z.object({ status: z.string() }).parse(req.body);
-      const msg = await portalService.updateMessageStatus(req.tenantContext!, req.params.id, status);
+      z.strictObject({ status: z.literal("lida") }).parse(req.body);
+      const id = z.uuid().parse(req.params.id);
+      const msg = await portalService.markMessageRead(req.tenantContext!, id);
       res.json({ message: msg });
     } catch (err) { next(err); }
   },

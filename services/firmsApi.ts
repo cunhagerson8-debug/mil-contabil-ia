@@ -1,4 +1,17 @@
 import { apiRequest } from "./apiClient";
+import { normalizeAlert, type AlertDto } from "./alertsApi";
+import type { Company } from "../modules/empresas/types";
+import type { Client } from "../modules/clientes/types";
+import type { TaxObligation } from "../modules/obrigacoes-fiscais/types";
+import type { InvoiceDto } from "./invoicesApi";
+
+export interface PlatformDashboard {
+  companies: Pick<Company, "id" | "nomeFantasia" | "status" | "certificadoDigitalValidade">[];
+  clients: Pick<Client, "companyId" | "status">[];
+  obligations: Pick<TaxObligation, "id" | "companyId" | "nome" | "competencia" | "vencimento" | "valor" | "status">[];
+  invoices: Pick<InvoiceDto, "companyId" | "status" | "dataEmissao" | "valorTotal">[];
+  alerts: AlertDto[];
+}
 
 export type FirmStatus = "active" | "trial" | "suspended" | "cancelled";
 
@@ -44,6 +57,10 @@ export interface OnboardFirmResult {
 }
 
 export const firmsApi = {
+  async dashboard(): Promise<PlatformDashboard> {
+    const data = await apiRequest<Omit<PlatformDashboard, "alerts"> & { alerts: unknown[] }>("/api/admin/firms/dashboard");
+    return { ...data, alerts: data.alerts.map(normalizeAlert) };
+  },
   async onboard(input: OnboardFirmInput): Promise<OnboardFirmResult> {
     return apiRequest<OnboardFirmResult>("/api/admin/firms/onboarding", { method: "POST", body: input });
   },

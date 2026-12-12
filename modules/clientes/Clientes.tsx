@@ -7,6 +7,7 @@ import { Client, StatusCliente, TipoCliente } from "./types";
 import { clientsApi, ClientCreateInput } from "../../services/clientsApi";
 import { ApiError } from "../../services/apiClient";
 import { firmsApi, type Firm } from "../../services/firmsApi";
+import { useAuth } from "../auth/AuthContext";
 const statusStyles: Record<StatusCliente, string> = {
   Ativo: "bg-emerald-50 text-emerald-700 border-emerald-200",
   Inativo: "bg-slate-100 text-slate-500 border-slate-200",
@@ -45,6 +46,8 @@ function ClientFormModal({
   initial, onClose, onSaved,
 }: { initial?: Client; onClose: () => void; onSaved: () => void }) {
   const isEdit = !!initial;
+  const { user } = useAuth();
+  const selectsFirm = user?.role === "platform_admin" && !isEdit;
   const [form, setForm] = useState<ClientFormState>(
     initial ? {
       firmId: initial.firmId ?? "",
@@ -57,12 +60,13 @@ function ClientFormModal({
   const [firms, setFirms] = useState<Firm[]>([]);
 
   useEffect(() => {
- 
-
-  firmsApi.list()
-    .then((data) => setFirms(data))
-    .catch(() => setError("Não foi possível carregar os escritórios contábeis."));
-}, [isEdit]);
+    if (!selectsFirm) return;
+    let active = true;
+    firmsApi.list()
+      .then((data) => { if (active) setFirms(data); })
+      .catch(() => { if (active) setError("Não foi possível carregar os escritórios contábeis."); });
+    return () => { active = false; };
+  }, [selectsFirm]);
 
   function update<K extends keyof ClientFormState>(key: K, value: ClientFormState[K]) {
     setForm((f) => ({ ...f, [key]: value }));
@@ -75,7 +79,7 @@ function ClientFormModal({
     try {
       const servicos = form.servicosContratadosText.split("\n").map((s) => s.trim()).filter(Boolean);
       const input: ClientCreateInput = {
-        firmId: form.firmId,
+        ...(selectsFirm && { firmId: form.firmId }),
         nome: form.nome,
         tipo: form.tipo,
         documento: form.documento,
@@ -117,7 +121,7 @@ function ClientFormModal({
 
          
 
-          <div>
+          {selectsFirm && <div>
   <label className="block text-[10px] font-black text-slate-400 uppercase tracking-wider mb-1">
     Escritório Contábil
   </label>
@@ -136,7 +140,7 @@ function ClientFormModal({
         </option>
       ))}
   </select>
-</div>
+</div>}
 
           <div>
             <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1.5">Nome / Razão Social</label>

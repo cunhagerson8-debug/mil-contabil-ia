@@ -336,7 +336,7 @@ const ObrigacaoDrawer = ({
           )}
 
           <div className="pt-4 border-t border-slate-100 flex flex-col gap-2">
-            {ob.status !== "Em Dia" && ob.status !== "Não Aplicável" && (
+            {ob.paidAt === null && ob.status !== "Não Aplicável" && (
               <button
                 onClick={onMarkPaid}
                 disabled={markingPaid}

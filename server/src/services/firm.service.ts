@@ -9,6 +9,7 @@ import {
   findFirmById,
   findFirmIdentity,
   listFirms,
+  readPlatformDashboard,
   softDeleteFirm,
   updateFirm,
   type CreateFirmInput,
@@ -18,6 +19,7 @@ import { withPlatformReadOnlyContext } from "../db/withTenantContext.js";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../utils/errors.js";
 import { toFirmIdentityDto } from "../utils/firm-identity.js";
 import type { CreateAdminFirmInput, UpdateAdminFirmInput } from "../validators/firm.validators.js";
+import { aiContextRepository } from "../repositories/ai-context.repository.js";
 
 function normalizeCnpj(cnpj: string): string {
   return cnpj.replace(/\D/g, "");
@@ -66,6 +68,16 @@ export const firmService = {
   async listForPlatformAdmin(ctx: TenantContext) {
     assertPlatformAdmin(ctx);
     return withPlatformReadOnlyContext((client) => listFirms(client));
+  },
+
+  async dashboardForPlatformAdmin(ctx: TenantContext) {
+    assertPlatformAdmin(ctx);
+    return withPlatformReadOnlyContext(async (client) => {
+      if (!await aiContextRepository.assertPlatformAdmin(client, ctx.userId)) {
+        throw new ForbiddenError("Usuário não autorizado a acessar o dashboard global.");
+      }
+      return readPlatformDashboard(client);
+    });
   },
 
   async getForPlatformAdmin(ctx: TenantContext, firmId: string) {

@@ -30,6 +30,7 @@ export interface TaxObligation {
   competencia: string;      // ex: "06/2026"
   vencimento: string;       // ISO date
   status: ObligationStatus;
+  paidAt?: string | null;
   valor?: number;
   observacoes?: string;
   periodicidade: ObligationPeriodicity;

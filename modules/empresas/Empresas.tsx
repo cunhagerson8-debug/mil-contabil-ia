@@ -85,7 +85,7 @@ function CompanyFormModal({
     initial ? {
       razaoSocial: initial.razaoSocial, nomeFantasia: initial.nomeFantasia, cnpj: initial.cnpj,
       cnae: initial.cnae, cnaeDescricao: initial.cnaeDescricao, regime: initial.regime,
-      responsavel: initial.responsavel, dataAbertura: initial.dataAbertura,
+      responsavel: initial.responsavel, dataAbertura: initial.dataAbertura.slice(0, 10),
       email: initial.email, telefone: initial.telefone, endereco: initial.endereco,
     } : emptyForm
   );

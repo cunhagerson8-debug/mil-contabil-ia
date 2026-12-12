@@ -1,46 +1,46 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Receipt, TrendingUp, AlertTriangle, CheckCircle, Filter } from "lucide-react";
+import { taxObligationsApi } from "../../services/taxObligationsApi";
+import type { TaxObligation } from "../obrigacoes-fiscais/types";
 
-interface TaxBill {
-  id: string;
-  name: string;
-  type: "DAS" | "IRPJ" | "CSLL" | "PIS" | "COFINS" | "ISS" | "ICMS";
-  value: number;
-  dueDate: string;
-  status: "Pago" | "Pendente" | "Vencido";
-  referenceMonth: string;
+const filterOptions = ["Todos", "Pendente", "Pago", "Vencido"] as const;
+type FilterOption = typeof filterOptions[number];
+const currency = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+const dateFormat = new Intl.DateTimeFormat("pt-BR", { timeZone: "UTC" });
+
+function paymentStatus(obligation: TaxObligation) {
+  if (obligation.paidAt) return "Pago";
+  if (obligation.status === "Não Aplicável") return obligation.status;
+  if (obligation.paidAt === undefined) return "Pagamento indisponível";
+  return obligation.status === "Vencida" ? "Vencido" : "Pendente";
 }
 
-const mockBills: TaxBill[] = [
-  { id: "1", name: "DAS - Simples Nacional", type: "DAS", value: 1847.32, dueDate: "2024-07-20", status: "Pendente", referenceMonth: "Jun/2024" },
-  { id: "2", name: "ISS - Serviços", type: "ISS", value: 520.00, dueDate: "2024-07-15", status: "Pago", referenceMonth: "Jun/2024" },
-  { id: "3", name: "PIS/COFINS", type: "PIS", value: 1230.45, dueDate: "2024-06-25", status: "Vencido", referenceMonth: "Mai/2024" },
-  { id: "4", name: "IRPJ Trimestral", type: "IRPJ", value: 4500.00, dueDate: "2024-07-31", status: "Pendente", referenceMonth: "2T/2024" },
-  { id: "5", name: "CSLL Trimestral", type: "CSLL", value: 2700.00, dueDate: "2024-07-31", status: "Pendente", referenceMonth: "2T/2024" },
-  { id: "6", name: "DAS - Simples Nacional", type: "DAS", value: 1720.18, dueDate: "2024-06-20", status: "Pago", referenceMonth: "Mai/2024" },
-  { id: "7", name: "ICMS Diferencial", type: "ICMS", value: 890.00, dueDate: "2024-06-15", status: "Pago", referenceMonth: "Mai/2024" },
-  { id: "8", name: "COFINS", type: "COFINS", value: 1100.00, dueDate: "2024-05-25", status: "Pago", referenceMonth: "Abr/2024" },
-];
-
-const revenueData = [
-  { month: "Jan", faturamento: 42000, impostos: 3200 },
-  { month: "Fev", faturamento: 38500, impostos: 2900 },
-  { month: "Mar", faturamento: 45200, impostos: 3500 },
-  { month: "Abr", faturamento: 41800, impostos: 3100 },
-  { month: "Mai", faturamento: 48000, impostos: 3800 },
-  { month: "Jun", faturamento: 52000, impostos: 4200 },
-];
+function totalFor(obligations: TaxObligation[] | null, status: "Pendente" | "Vencido") {
+  if (!obligations || obligations.some((item) => paymentStatus(item) === "Pagamento indisponível")) {
+    return "Indisponível";
+  }
+  let cents = 0;
+  for (const obligation of obligations) {
+    if (paymentStatus(obligation) !== status) continue;
+    if (typeof obligation.valor !== "number" || !Number.isFinite(obligation.valor)) return "Indisponível";
+    cents += Math.round(obligation.valor * 100);
+  }
+  return currency.format(cents / 100);
+}
 
 export default function Fiscal() {
-  const [filter, setFilter] = useState<"Todos" | "Pago" | "Pendente" | "Vencido">("Todos");
-
-  const totalPagar = mockBills.filter(b => b.status === "Pendente").reduce((s, b) => s + b.value, 0);
-  const totalPago = mockBills.filter(b => b.status === "Pago").reduce((s, b) => s + b.value, 0);
-  const totalVencido = mockBills.filter(b => b.status === "Vencido").reduce((s, b) => s + b.value, 0);
-  const faturamentoTotal = revenueData.reduce((s, r) => s + r.faturamento, 0);
-
-  const filteredBills = filter === "Todos" ? mockBills : mockBills.filter(b => b.status === filter);
-  const maxFaturamento = Math.max(...revenueData.map(r => r.faturamento));
+  const [filter, setFilter] = useState<FilterOption>("Todos");
+  const [obligations, setObligations] = useState<TaxObligation[] | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    taxObligationsApi.list().then(
+      (rows) => { if (active) setObligations(rows); },
+      () => { if (active) setLoadError(true); },
+    );
+    return () => { active = false; };
+  }, []);
+  const filteredBills = (obligations ?? []).filter((bill) => filter === "Todos" || paymentStatus(bill) === filter);
 
   return (
     <div className="p-4 md:p-8 animate-in fade-in duration-500">
@@ -54,56 +54,37 @@ export default function Fiscal() {
             <div className="p-2 bg-amber-50 rounded-xl"><Receipt size={18} className="text-amber-600" /></div>
             <p className="text-xs font-semibold text-slate-500">A Pagar</p>
           </div>
-          <p className="text-2xl font-black text-slate-800">R$ {totalPagar.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</p>
+          <p className="text-2xl font-black text-slate-800">{totalFor(obligations, "Pendente")}</p>
         </div>
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
           <div className="flex items-center gap-3 mb-3">
             <div className="p-2 bg-emerald-50 rounded-xl"><CheckCircle size={18} className="text-emerald-600" /></div>
             <p className="text-xs font-semibold text-slate-500">Pago no Período</p>
           </div>
-          <p className="text-2xl font-black text-emerald-700">R$ {totalPago.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</p>
+          <p className="text-2xl font-black text-emerald-700">Indisponível</p>
         </div>
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
           <div className="flex items-center gap-3 mb-3">
             <div className="p-2 bg-red-50 rounded-xl"><AlertTriangle size={18} className="text-red-600" /></div>
             <p className="text-xs font-semibold text-slate-500">Vencido</p>
           </div>
-          <p className="text-2xl font-black text-red-700">R$ {totalVencido.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</p>
+          <p className="text-2xl font-black text-red-700">{totalFor(obligations, "Vencido")}</p>
         </div>
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
           <div className="flex items-center gap-3 mb-3">
             <div className="p-2 bg-blue-50 rounded-xl"><TrendingUp size={18} className="text-blue-600" /></div>
             <p className="text-xs font-semibold text-slate-500">Faturamento Acumulado</p>
           </div>
-          <p className="text-2xl font-black text-blue-700">R$ {faturamentoTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</p>
+          <p className="text-2xl font-black text-blue-700">Indisponível</p>
         </div>
       </div>
 
       {/* Revenue chart (simple bar) */}
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm mb-8">
         <h3 className="font-bold text-slate-700 mb-4">Faturamento vs Impostos (últimos 6 meses)</h3>
-        <div className="flex items-end gap-3 h-40">
-          {revenueData.map((r) => (
-            <div key={r.month} className="flex-1 flex flex-col items-center gap-1">
-              <div className="w-full flex flex-col items-center gap-0.5" style={{ height: "120px" }}>
-                <div
-                  className="w-full bg-blue-100 rounded-t-lg relative"
-                  style={{ height: `${(r.faturamento / maxFaturamento) * 100}%` }}
-                >
-                  <div
-                    className="absolute bottom-0 left-0 right-0 bg-red-300 rounded-t-lg"
-                    style={{ height: `${(r.impostos / r.faturamento) * 100}%` }}
-                  />
-                </div>
-              </div>
-              <p className="text-[10px] font-bold text-slate-500">{r.month}</p>
-            </div>
-          ))}
-        </div>
-        <div className="flex gap-4 mt-3">
-          <div className="flex items-center gap-1.5"><div className="w-3 h-3 bg-blue-100 rounded" /><span className="text-[10px] text-slate-500">Faturamento</span></div>
-          <div className="flex items-center gap-1.5"><div className="w-3 h-3 bg-red-300 rounded" /><span className="text-[10px] text-slate-500">Impostos</span></div>
-        </div>
+        <p className="grid min-h-40 place-items-center text-sm text-slate-500">
+          Indisponível enquanto os critérios de apuração de faturamento e impostos pagos estiverem indefinidos.
+        </p>
       </div>
 
       {/* Tax bills table */}
@@ -114,13 +95,10 @@ export default function Fiscal() {
             <Filter size={14} className="text-slate-400" />
             <select
               value={filter}
-              onChange={(e) => setFilter(e.target.value as any)}
+              onChange={(e) => setFilter(e.target.value as FilterOption)}
               className="text-sm border border-slate-200 rounded-lg px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
-              <option value="Todos">Todos</option>
-              <option value="Pendente">Pendente</option>
-              <option value="Pago">Pago</option>
-              <option value="Vencido">Vencido</option>
+              {filterOptions.map((option) => <option key={option}>{option}</option>)}
             </select>
           </div>
         </div>
@@ -137,22 +115,31 @@ export default function Fiscal() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-50">
-              {filteredBills.map((bill) => (
+              {filteredBills.length === 0 && (
+                <tr><td colSpan={6} className="px-5 py-8 text-center text-slate-500" role={loadError ? "alert" : "status"}>
+                  {loadError ? "Não foi possível carregar as obrigações." : obligations
+                    ? "Nenhuma obrigação encontrada para este filtro." : "Carregando obrigações…"}
+                </td></tr>
+              )}
+              {filteredBills.map((bill) => {
+                const status = paymentStatus(bill);
+                return (
                 <tr key={bill.id} className="hover:bg-slate-50 transition-colors">
-                  <td className="px-5 py-3 font-semibold text-slate-700">{bill.name}</td>
+                  <td className="px-5 py-3 font-semibold text-slate-700">{bill.nome}</td>
                   <td className="px-5 py-3"><span className="px-2 py-0.5 bg-slate-100 rounded text-xs font-mono">{bill.type}</span></td>
-                  <td className="px-5 py-3 text-slate-500">{bill.referenceMonth}</td>
-                  <td className="px-5 py-3 text-right font-bold text-slate-800">R$ {bill.value.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</td>
-                  <td className="px-5 py-3 text-slate-500">{new Date(bill.dueDate).toLocaleDateString("pt-BR")}</td>
+                  <td className="px-5 py-3 text-slate-500">{bill.competencia ?? "—"}</td>
+                  <td className="px-5 py-3 text-right font-bold text-slate-800">{typeof bill.valor === "number" ? currency.format(bill.valor) : "Não informado"}</td>
+                  <td className="px-5 py-3 text-slate-500">{bill.vencimento ? dateFormat.format(new Date(bill.vencimento)) : "Não informado"}</td>
                   <td className="px-5 py-3 text-center">
                     <span className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase ${
-                      bill.status === "Pago" ? "bg-emerald-50 text-emerald-700" :
-                      bill.status === "Pendente" ? "bg-amber-50 text-amber-700" :
-                      "bg-red-50 text-red-700"
-                    }`}>{bill.status}</span>
+                      status === "Pago" ? "bg-emerald-50 text-emerald-700" :
+                      status === "Pendente" ? "bg-amber-50 text-amber-700" :
+                      status === "Vencido" ? "bg-red-50 text-red-700" : "bg-slate-100 text-slate-600"
+                    }`}>{status}</span>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

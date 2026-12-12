@@ -27,7 +27,24 @@ export interface CompanyCreateInput {
 
 export type CompanyUpdateInput = Partial<CompanyCreateInput> & { status?: Company["status"] };
 
+export interface CertificateRegistration {
+  id: string;
+  titular: string;
+  cnpj: string;
+  validFrom: string;
+  validUntil: string;
+  createdAt: string;
+  status: "Revogado" | "Ainda não vigente" | "Vencido" | "Próximo do vencimento" | "Válido";
+}
+
 export const companiesApi = {
+  async listCertificateRegistrations(companyId: string): Promise<CertificateRegistration[]> {
+    const { certificates } = await apiRequest<{ certificates: CertificateRegistration[] }>(
+      `/api/certificates/companies/${companyId}`,
+    );
+    return certificates;
+  },
+
   async list(filters: { status?: string; search?: string } = {}): Promise<Company[]> {
     const { companies } = await apiRequest<{ companies: Company[] }>("/api/companies", { query: filters });
     return companies;

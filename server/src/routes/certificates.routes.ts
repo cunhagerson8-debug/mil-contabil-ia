@@ -5,6 +5,7 @@ import { certificateController } from "../controllers/certificate.controller.js"
 export const certificatesRouter = Router();
 
 certificatesRouter.use(requireAuth);
+certificatesRouter.get("/companies/:companyId", certificateController.listByCompany);
 
 certificatesRouter.post(
   "/",

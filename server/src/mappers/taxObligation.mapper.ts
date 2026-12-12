@@ -100,6 +100,7 @@ export function toTaxObligationDto(row: TaxObligationRow): TaxObligationDto {
     competencia: row.competencia,
     vencimento: row.vencimento,
     status: STATUS_DB_TO_DTO[row.status],
+    paidAt: row.paid_at,
     valor: row.valor !== null ? Number(row.valor) : undefined,
     observacoes: row.observacoes ?? undefined,
     periodicidade: PERIODICITY_DB_TO_DTO[row.periodicidade],

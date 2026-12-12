@@ -171,31 +171,23 @@ export const taxObligationService = {
     });
   },
 
-  /**
-   * Hard delete — diferente de companies/clients. Justificativa de produto:
-   * uma obrigação só é removida quando foi lançada por erro (duplicada,
-   * competência errada) ANTES de qualquer pagamento ou geração de alerta.
-   * Reforça essa regra aqui, não confiando apenas na UI para impedir.
-   */
   async remove(ctx: TenantContext, id: string): Promise<void> {
-    if (ctx.role === "platform_admin") {
-      await withPlatformContext(async (client) => {
-        await assertPlatformAdmin(client, ctx);
-        const row = await taxObligationRepository.findById(client, id);
-        if (!row) throw new NotFoundError("Obrigação Fiscal", id);
-        if (row.paid_at) throw new ConflictError("Não é possível excluir uma obrigação já paga. Histórico fiscal deve ser preservado.");
-        await taxObligationRepository.hardDelete(client, id);
-      });
-      return;
+    if (ctx.role !== "platform_admin" && ctx.role !== "firm_owner") {
+      throw new ForbiddenError("Usuário não autorizado a excluir obrigações fiscais.");
     }
-
-    await withTenantContext(ctx, async (client) => {
-      const row = await taxObligationRepository.findById(client, id);
+    const removeUnpaid = async (client: PoolClient) => {
+      const row = await taxObligationRepository.findById(client, id, { forUpdate: true });
       if (!row) throw new NotFoundError("Obrigação Fiscal", id);
-      if (row.paid_at) {
+      if (row.paid_at || !await taxObligationRepository.softDelete(client, id)) {
         throw new ConflictError("Não é possível excluir uma obrigação já paga. Histórico fiscal deve ser preservado.");
       }
-      await taxObligationRepository.hardDelete(client, id);
-    });
+    };
+    if (ctx.role === "platform_admin") {
+      return withPlatformContext(async (client) => {
+        await assertPlatformAdmin(client, ctx);
+        await removeUnpaid(client);
+      });
+    }
+    return withTenantContext(ctx, removeUnpaid);
   },
 };

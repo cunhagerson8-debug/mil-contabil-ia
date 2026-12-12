@@ -77,7 +77,15 @@ function renderInviteEmail({ fullName, token, expiresAt }: InviteEmailData) {
 }
 
 function buildPasswordResetUrl(token: string): string {
-  return `${APP_BASE_URL}/#/redefinir-senha?token=${encodeURIComponent(token)}`;
+  const origin = env.passwordResetAppUrl ?? APP_BASE_URL;
+  if (!URL.canParse(origin)) throw new EmailDeliveryError("PASSWORD_RESET_APP_URL inválida.");
+  const url = new URL("/", origin);
+  const isLoopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.username || url.password || (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopback))) {
+    throw new EmailDeliveryError("PASSWORD_RESET_APP_URL inválida.");
+  }
+  url.hash = `/redefinir-senha?token=${encodeURIComponent(token)}`;
+  return url.href;
 }
 
 function renderPasswordResetEmail({ fullName, token, expiresAt }: PasswordResetEmailData) {

@@ -35,9 +35,11 @@ export const taxObligationRepository = {
     return result.rows;
   },
 
-  async findById(client: PoolClient, id: string): Promise<TaxObligationRow | null> {
+  async findById(client: PoolClient, id: string, options?: { forUpdate: boolean }): Promise<TaxObligationRow | null> {
     const result = await client.query<TaxObligationRow>(
-      `SELECT o.* FROM tax_obligations o INNER JOIN companies c ON c.id = o.company_id AND c.firm_id = o.firm_id WHERE o.id = $1 AND o.deleted_at IS NULL AND c.deleted_at IS NULL`, [id]
+      `SELECT o.* FROM tax_obligations o INNER JOIN companies c ON c.id = o.company_id AND c.firm_id = o.firm_id
+       WHERE o.id = $1 AND o.deleted_at IS NULL AND c.deleted_at IS NULL
+       ${options?.forUpdate ? "FOR UPDATE OF o" : ""}`, [id]
     );
     return result.rows[0] ?? null;
   },
@@ -54,7 +56,7 @@ export const taxObligationRepository = {
            WHEN $6::date < CURRENT_DATE THEN 'vencida'
            WHEN $6::date <= CURRENT_DATE + INTERVAL '15 days' THEN 'proxima_vencimento'
            ELSE 'em_dia'
-         END,
+         END::obligation_status,
          $7,$8,$9,$10
        ) RETURNING *`,
       [data.firmId, data.companyId, data.nome, data.type, data.competencia, data.vencimento, data.valor ?? null, data.observacoes ?? null, data.periodicidade, data.integrationSource ?? "manual"]
@@ -86,7 +88,7 @@ export const taxObligationRepository = {
            WHEN $${vencimentoParam}::date < CURRENT_DATE THEN 'vencida'
            WHEN $${vencimentoParam}::date <= CURRENT_DATE + INTERVAL '15 days' THEN 'proxima_vencimento'
            ELSE 'em_dia'
-         END`
+         END::obligation_status`
       );
     }
 
@@ -96,8 +98,11 @@ export const taxObligationRepository = {
     return result.rows[0] ?? null;
   },
 
-  async hardDelete(client: PoolClient, id: string): Promise<boolean> {
-    const result = await client.query(`DELETE FROM tax_obligations WHERE id = $1`, [id]);
+  async softDelete(client: PoolClient, id: string): Promise<boolean> {
+    const result = await client.query(
+      "UPDATE tax_obligations SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL AND paid_at IS NULL",
+      [id],
+    );
     return (result.rowCount ?? 0) > 0;
   },
 

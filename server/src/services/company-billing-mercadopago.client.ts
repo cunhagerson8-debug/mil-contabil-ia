@@ -23,6 +23,7 @@ export interface CompanyBillingMercadoPagoClient {
     idempotencyKey: string,
   ): Promise<ProviderPreapproval>;
   getPreapproval(id: string): Promise<ProviderPreapproval>;
+  findPreapprovalByReference(reference: string, payerEmail?: string): Promise<ProviderPreapproval | null>;
   updatePreapproval(
     id: string,
     body: ProviderPreapprovalUpdate,
@@ -30,6 +31,7 @@ export interface CompanyBillingMercadoPagoClient {
   ): Promise<ProviderPreapprovalUpdateResponse>;
   getPayment(id: string): Promise<ProviderPayment>;
   getInvoice(id: string): Promise<ProviderInvoice>;
+  findInvoiceByPayment(id: number): Promise<ProviderInvoice | null>;
 }
 
 export interface MercadoPagoCheckoutSettings {
@@ -43,7 +45,7 @@ class MercadoPagoClient implements CompanyBillingMercadoPagoClient {
   private readonly invoice: Invoice;
 
   constructor(accessToken: string) {
-    const config = new MercadoPagoConfig({ accessToken });
+    const config = new MercadoPagoConfig({ accessToken, options: { timeout: 8000, maxRetries: 0 } });
     this.preapproval = new PreApproval(config);
     this.payment = new Payment(config);
     this.invoice = new Invoice(config);
@@ -61,6 +63,30 @@ class MercadoPagoClient implements CompanyBillingMercadoPagoClient {
 
   getPreapproval(id: string): Promise<ProviderPreapproval> {
     return this.preapproval.get({ id });
+  }
+
+  async findPreapprovalByReference(reference: string, payerEmail?: string): Promise<ProviderPreapproval | null> {
+    const ids = new Set<string>();
+    const limit = 50;
+    for (let offset = 0; offset < 500; offset += limit) {
+      const { results, paging } = await this.preapproval.search({
+        options: { ...(payerEmail ? { payer_email: payerEmail } : { q: reference }), limit, offset },
+      });
+      for (const result of results ?? []) {
+        if (String(result.external_reference) === reference && result.id) ids.add(result.id);
+      }
+      if (ids.size > 1) throw new Error("Mais de um contrato remoto corresponde à tentativa de checkout.");
+      if (paging?.total !== undefined ? offset + limit >= paging.total : (results?.length ?? 0) < limit) {
+        const [id] = ids;
+        if (!id) return null;
+        const contract = await this.getPreapproval(id);
+        if (contract.id !== id || contract.external_reference !== reference) {
+          throw new Error("O contrato recuperado não corresponde à tentativa de checkout.");
+        }
+        return contract;
+      }
+    }
+    throw new Error("Busca de checkout excedeu o limite seguro de reconciliação.");
   }
 
   updatePreapproval(
@@ -81,6 +107,13 @@ class MercadoPagoClient implements CompanyBillingMercadoPagoClient {
 
   getInvoice(id: string): Promise<ProviderInvoice> {
     return this.invoice.get({ id });
+  }
+
+  async findInvoiceByPayment(id: number): Promise<ProviderInvoice | null> {
+    const { results } = await this.invoice.search({ options: { payment_id: id, limit: 2 } });
+    const matches = results?.filter((invoice) => String(invoice.payment?.id) === String(id)) ?? [];
+    if (matches.length > 1) throw new Error("O pagamento consta em mais de uma fatura recorrente.");
+    return matches[0] ?? null;
   }
 }
 

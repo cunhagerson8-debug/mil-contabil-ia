@@ -17,10 +17,10 @@ export const subscriptionController = {
     next: NextFunction
   ): Promise<void> {
     try {
-      const subscriptions =
-        await subscriptionService.list(
-          req.tenantContext!
-        );
+      const ctx = req.tenantContext!;
+      const subscriptions = ctx.role === "platform_admin"
+        ? await subscriptionService.listAdmin(ctx)
+        : await subscriptionService.list(ctx);
 
       res.json({ subscriptions });
     } catch (err) {
@@ -34,11 +34,10 @@ export const subscriptionController = {
     next: NextFunction
   ): Promise<void> {
     try {
-      const subscription =
-        await subscriptionService.getById(
-          req.tenantContext!,
-          req.params.id
-        );
+      const ctx = req.tenantContext!;
+      const subscription = ctx.role === "platform_admin"
+        ? await subscriptionService.getByIdAdmin(ctx, req.params.id)
+        : await subscriptionService.getById(ctx, req.params.id);
 
       res.json({ subscription });
     } catch (err) {
@@ -81,6 +80,24 @@ export const subscriptionController = {
     }
   },
 
+  async listInvoices(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const invoices = await subscriptionService.listInvoices(req.tenantContext!);
+      res.json({ invoices });
+    } catch (err) {
+      next(err);
+    }
+  },
+
+  async getInvoice(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const invoice = await subscriptionService.getInvoice(req.tenantContext!, req.params.id);
+      res.json({ invoice });
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async update(
     req: Request,
     res: Response,
@@ -106,14 +123,11 @@ export const subscriptionController = {
     next: NextFunction
   ): Promise<void> {
     try {
-      const atPeriodEnd =
-        req.body?.atPeriodEnd !== false;
-
       const subscription =
         await subscriptionService.cancel(
           req.tenantContext!,
           req.params.id,
-          atPeriodEnd
+          req.body
         );
 
       res.json({ subscription });

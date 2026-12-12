@@ -97,6 +97,14 @@ export const portalRepository = {
     return result.rows;
   },
 
+  async hasMessageForClient(client: PoolClient, messageId: string, clientId: string): Promise<boolean> {
+    const { rowCount } = await client.query(
+      "SELECT 1 FROM portal_messages WHERE id = $1 AND client_id = $2",
+      [messageId, clientId],
+    );
+    return rowCount === 1;
+  },
+
   async createMessage(client: PoolClient, data: { clientId: string; assunto: string; corpo: string; remetente: string; senderUserId?: string; respostaId?: string }): Promise<PortalMessageRow> {
     const result = await client.query<PortalMessageRow>(
       `INSERT INTO portal_messages (client_id, assunto, corpo, remetente, sender_user_id, resposta_id)
@@ -106,10 +114,10 @@ export const portalRepository = {
     return result.rows[0];
   },
 
-  async updateMessageStatus(client: PoolClient, id: string, status: string): Promise<PortalMessageRow | null> {
+  async markMessageRead(client: PoolClient, id: string): Promise<PortalMessageRow | null> {
     const result = await client.query<PortalMessageRow>(
-      `UPDATE portal_messages SET status = $1 WHERE id = $2 RETURNING *`,
-      [status, id]
+      `UPDATE portal_messages SET status = 'lida' WHERE id = $1 RETURNING *`,
+      [id]
     );
     return result.rows[0] ?? null;
   },

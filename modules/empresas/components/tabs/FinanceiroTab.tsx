@@ -192,7 +192,7 @@ export default function FinanceiroTab({ company }: Props) {
     try {
       await companyBillingApi.cancel(
         subscription.id,
-        subscription.status !== "pending" && Boolean(subscription.current_period_end),
+        ["active", "trialing"].includes(subscription.status) && Boolean(subscription.current_period_end),
       );
       setRefreshVersion((version) => version + 1);
     } catch (cancelError) {
@@ -213,8 +213,10 @@ export default function FinanceiroTab({ company }: Props) {
   }
 
   const hasUsedTrial = history.some((entry) => entry.event_type === "trial_started");
+  const needsRegularization = Boolean(subscription
+    && ["past_due", "paused", "cancelled", "expired"].includes(subscription.status));
   const canCheckout = !subscription
-    || ["pending", "trialing", "cancelled", "expired"].includes(subscription.status);
+    || needsRegularization || ["pending", "trialing"].includes(subscription.status);
   const canChangePlan = subscription?.status === "active"
     && !subscription.cancel_at_period_end
     && selectedPlan !== subscription.plan_code
@@ -222,7 +224,8 @@ export default function FinanceiroTab({ company }: Props) {
   const canCancel = Boolean(
     subscription
     && !["cancelled", "expired"].includes(subscription.status)
-    && (subscription.status === "pending" || subscription.current_period_end),
+    && (["pending", "past_due", "paused"].includes(subscription.status) || subscription.current_period_end)
+    && (subscription.status !== "pending" || subscription.provider_status !== "checkout_creating"),
   );
   const amountDue = subscription
     ? subscription.renewal_amount_cents
@@ -317,16 +320,11 @@ export default function FinanceiroTab({ company }: Props) {
                   A primeira cobrança está prevista para {formatDate(subscription.trial_ends_at)}.
                 </p>
               )}
-              {subscription.status === "past_due" && (
+              {needsRegularization && (
                 <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
-                  O Mercado Pago informou uma falha de pagamento. Consulte o método de
-                  pagamento no Mercado Pago; a situação será atualizada após nova confirmação.
-                </p>
-              )}
-              {subscription.status === "paused" && (
-                <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
-                  O Mercado Pago informou que a assinatura está pausada. Entre em contato
-                  com o escritório para revisão.
+                  As consultas autorizadas continuam disponíveis. O proprietário pode
+                  regularizar a assinatura. As alterações operacionais serão liberadas
+                  após a confirmação do pagamento.
                 </p>
               )}
             </section>
@@ -390,7 +388,7 @@ export default function FinanceiroTab({ company }: Props) {
                   className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {busy ? <Loader2 size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
-                  Ir para contratação segura
+                  {needsRegularization ? "Regularizar assinatura" : "Ir para contratação segura"}
                 </button>
               )}
               {!subscription && !hasUsedTrial && (

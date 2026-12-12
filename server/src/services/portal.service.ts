@@ -1,6 +1,7 @@
 import { TenantContext, withTenantContext } from "../db/withTenantContext.js";
 import { portalRepository } from "../repositories/portal.repository.js";
-import { NotFoundError } from "../utils/errors.js";
+import { clientRepository } from "../repositories/client.repository.js";
+import { ForbiddenError, NotFoundError } from "../utils/errors.js";
 
 export const portalService = {
   async listDocuments(ctx: TenantContext, clientId: string) {
@@ -34,14 +35,31 @@ export const portalService = {
   },
 
   async createMessage(ctx: TenantContext, data: { clientId: string; assunto: string; corpo: string; remetente: string; respostaId?: string }) {
-    return withTenantContext(ctx, (client) =>
-      portalRepository.createMessage(client, { ...data, senderUserId: ctx.userId })
-    );
+    const allowedRoles = data.remetente === "escritorio" ? ["firm_owner", "accountant"] : ["company_manager", "company_user"];
+    if (!allowedRoles.includes(ctx.role)) throw new ForbiddenError();
+    return withTenantContext(ctx, async (client) => {
+      if (!await clientRepository.findById(client, data.clientId)) {
+        throw new NotFoundError("Cliente", data.clientId);
+      }
+      if (data.respostaId && !await portalRepository.hasMessageForClient(client, data.respostaId, data.clientId)) {
+        throw new NotFoundError("Mensagem original", data.respostaId);
+      }
+      try {
+        return await portalRepository.createMessage(client, { ...data, senderUserId: ctx.userId });
+      } catch (error) {
+        // The original can be removed or moved between the read and the insert.
+        if (data.respostaId && error instanceof Error && "constraint" in error
+          && error.constraint === "fk_portal_messages_reply_client") {
+          throw new NotFoundError("Mensagem original", data.respostaId);
+        }
+        throw error;
+      }
+    });
   },
 
-  async updateMessageStatus(ctx: TenantContext, id: string, status: string) {
+  async markMessageRead(ctx: TenantContext, id: string) {
     return withTenantContext(ctx, async (client) => {
-      const msg = await portalRepository.updateMessageStatus(client, id, status);
+      const msg = await portalRepository.markMessageRead(client, id);
       if (!msg) throw new NotFoundError("Mensagem", id);
       return msg;
     });

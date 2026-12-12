@@ -81,7 +81,7 @@ function normalizeCategory(value: unknown): AlertCategory {
   return normalized ? CATEGORY_BY_API_VALUE[normalized] ?? "Sistema" : "Sistema";
 }
 
-function normalizeAlert(payload: unknown): AlertDto {
+export function normalizeAlert(payload: unknown): AlertDto {
   const row = payload && typeof payload === "object" ? payload as AlertApiRow : {};
   const companyId = optionalString(row.company_id ?? row.companyId);
   const dueDate = optionalDate(row.due_date ?? row.dueDate);

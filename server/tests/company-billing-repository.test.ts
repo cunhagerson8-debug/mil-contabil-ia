@@ -48,26 +48,18 @@ test("trial eligibility query is explicitly scoped to company and firm", async (
   assert.match(calls[0].sql, /trial_started_at IS NOT NULL/);
 });
 
-test("previously approved provider payments are checked within the subscription tenant", async () => {
-  const { client, calls } = fakeClient([{ approved: true }]);
-  const approved = await companyBillingPaymentRepository.hasApprovedPaymentEvent(
-    client,
-    {
-      firmId: "firm-a",
-      companyId: "company-a",
-      subscriptionId: "subscription-a",
-      providerPaymentId: "payment-a",
-    },
-  );
-
-  assert.equal(approved, true);
-  assert.deepEqual(calls[0].params, [
-    "firm-a",
-    "company-a",
-    "subscription-a",
-    "payment-a",
-  ]);
-  assert.match(calls[0].sql, /payment_status = 'approved'/);
+test("provider payment updates are fenced by tenant, invoice, cycle and provider version", async () => {
+  const { client, calls } = fakeClient();
+  const cycleAt = new Date("2026-04-01T00:00:00Z");
+  await companyBillingPaymentRepository.upsertPayment(client, {
+    firmId: "firm-a", companyId: "company-a", subscriptionId: "subscription-a",
+    providerPaymentId: "payment-a", invoiceId: "invoice-a",
+    status: "approved", currency: "BRL", amountCents: 9900, paidAt: cycleAt,
+    cycleAt, providerUpdatedAt: cycleAt, metadata: {},
+  });
+  assert.match(calls[0].sql, /company_billing_payments\.firm_id = EXCLUDED\.firm_id/);
+  assert.match(calls[0].sql, /company_billing_payments\.cycle_at = EXCLUDED\.cycle_at/);
+  assert.match(calls[0].sql, /company_billing_payments\.provider_updated_at <= EXCLUDED\.provider_updated_at/);
 });
 
 test("new contracts are blocked while an earlier provider cancellation is unresolved", async () => {
@@ -118,7 +110,7 @@ test("trial checkout persists its provider link without leaving trialing state",
     "preapproval-a",
     "https://provider.example/checkout",
   ]);
-  assert.match(calls[0].sql, /status IN \('pending', 'trialing'\)/);
+  assert.match(calls[0].sql, /external_preapproval_id IS NULL\s+OR external_preapproval_id = \$4/);
 });
 
 test("due transitions only process expired trials and scheduled cancellations", async () => {
@@ -215,7 +207,7 @@ test("worker claims jobs with row locks and persists bounded retries", async () 
   const retryAt = new Date("2026-04-01T00:01:00.000Z");
   await companyBillingJobsRepository.fail(
     client,
-    "job-a",
+    { id: "job-a", claim_token: "claim-a" },
     "mercadopago_http_503",
     retryAt,
     8,
@@ -225,6 +217,7 @@ test("worker claims jobs with row locks and persists bounded retries", async () 
     "mercadopago_http_503",
     retryAt,
     8,
+    "claim-a",
   ]);
   assert.match(calls[1].sql, /attempt_count >= \$4 THEN 'failed' ELSE 'pending'/);
 });

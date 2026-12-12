@@ -151,6 +151,7 @@ export interface TaxObligationDto {
   competencia: string;
   vencimento: string;
   status: ObligationStatus;
+  paidAt: string | null;
   valor?: number;
   observacoes?: string;
   periodicidade: ObligationPeriodicity;

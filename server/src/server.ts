@@ -2,7 +2,6 @@
 // Ponto de entrada do servidor HTTP.
 // =============================================================================
 import { createApp } from "./app.js";
-import { startBackgroundJobsIfEnabled } from "./config/background-jobs.js";
 import { env } from "./config/env.js";
 import { closePool } from "./db/pool.js";
 import { startObligationStatusJob } from "./jobs/obligation-status.job.js";
@@ -10,18 +9,18 @@ import { startPasswordResetJob } from "./jobs/password-reset.job.js";
 import { startCompanyBillingJob } from "./jobs/company-billing.job.js";
 
 const app = createApp();
-startBackgroundJobsIfEnabled(env.disableBackgroundJobs, () => {
-  startObligationStatusJob();
-  startPasswordResetJob();
-  startCompanyBillingJob();
-});
+const jobTimers: NodeJS.Timeout[] = [];
+if (env.backgroundJobs.obligationStatus) jobTimers.push(startObligationStatusJob());
+if (env.backgroundJobs.companyBilling) jobTimers.push(startCompanyBillingJob());
+if (env.backgroundJobs.passwordReset) jobTimers.push(startPasswordResetJob());
 
-const server = app.listen(env.port, () => {
+const server = app.listen({ port: env.port, host: env.host }, () => {
   // eslint-disable-next-line no-console
-  console.log(`[MIL Contábil IA API] ouvindo na porta ${env.port} (${env.nodeEnv})`);
+  console.log(`[MIL Contábil IA API] ouvindo em ${env.host ? `${env.host}:` : ""}${env.port} (${env.nodeEnv})`);
 });
 
 async function shutdown(signal: string) {
+  for (const timer of jobTimers) clearInterval(timer);
   // eslint-disable-next-line no-console
   console.log(`[server] recebido ${signal}, encerrando graciosamente...`);
   server.close(async () => {

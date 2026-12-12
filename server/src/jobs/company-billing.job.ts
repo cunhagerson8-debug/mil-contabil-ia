@@ -1,4 +1,6 @@
 import { env } from "../config/env.js";
+import type { PoolClient } from "pg";
+import { z } from "zod";
 import { withPlatformContext } from "../db/withTenantContext.js";
 import {
   companyBillingRepository,
@@ -22,11 +24,13 @@ import {
 } from "../services/company-billing-mercadopago.client.js";
 import {
   nextRetryAt,
+  parseProviderDate,
   safeMercadoPagoErrorCode,
 } from "../services/company-billing-mercadopago.mapping.js";
 import { processCompanyBillingWebhook } from "../services/company-billing-webhook.service.js";
 import { getRenewalPlan } from "../services/company-billing-policy.js";
 import { ConflictError } from "../utils/errors.js";
+import { bindProviderCheckout, renewalJobKey } from "../services/company-billing.service.js";
 
 const PROCESS_INTERVAL_MS = 30_000;
 const JOB_BATCH_SIZE = 25;
@@ -54,217 +58,126 @@ function historyForWorker(
   };
 }
 
-async function findJobSubscription(job: CompanyBillingJobRow) {
-  if (!job.subscription_id || !job.firm_id) {
-    throw new Error("O trabalho financeiro não está vinculado a uma assinatura.");
+async function lockJobSubscription(client: PoolClient, job: CompanyBillingJobRow) {
+  if (!job.subscription_id || !job.firm_id) throw new Error("Job financeiro sem assinatura.");
+  const subscription = await companyBillingRepository.findForUpdate(client, job.subscription_id, job.firm_id);
+  if (!subscription || subscription.company_id !== job.company_id) {
+    throw new Error("A assinatura do job não pertence à empresa informada.");
   }
-  const subscription = await withPlatformContext((client) =>
-    companyBillingRepository.findByIdForFirm(
-      client,
-      job.subscription_id!,
-      job.firm_id!,
-    ));
-  if (!subscription) throw new Error("A assinatura do trabalho não existe mais.");
-  if (job.company_id !== subscription.company_id) {
-    throw new Error("A empresa do trabalho não corresponde à assinatura.");
-  }
-  return subscription;
+  const claim = await companyBillingJobsRepository.lockClaim(client, job);
+  return claim ? { subscription, claim } : null;
 }
 
-async function syncRecurringAmount(
-  job: CompanyBillingJobRow,
-  gateway: CompanyBillingMercadoPagoClient,
-): Promise<void> {
-  const subscription = await findJobSubscription(job);
-  if (
-    subscription.status !== "active"
-    || subscription.cancel_at_period_end
-    || !subscription.external_preapproval_id
-    || !subscription.current_period_end
-  ) {
-    return;
-  }
+function renewalPeriod(subscription: CompanySubscriptionRow, job: CompanyBillingJobRow) {
+  if (subscription.status !== "active" || subscription.cancel_at_period_end
+    || !subscription.external_preapproval_id || !subscription.current_period_end) return null;
+  const end = new Date(subscription.current_period_end);
+  if (job.idempotency_key !== renewalJobKey(subscription.id, end)
+    || (typeof job.payload.periodEnd === "string" && new Date(job.payload.periodEnd).getTime() !== end.getTime())
+    || (subscription.renewal_prepared_for_period_end
+      && new Date(subscription.renewal_prepared_for_period_end).getTime() === end.getTime())) return null;
+  return end;
+}
 
-  const planCode = getRenewalPlan(
-    subscription.plan_code,
-    subscription.pending_plan_code,
-  );
-  const quote = await withPlatformContext(async (client) => {
-    const company = await companyRepository.findByIdForFirm(
-      client,
-      subscription.company_id,
-      subscription.firm_id,
-    );
-    if (!company) throw new Error("A empresa da assinatura não existe mais.");
-    const employeeCount = await employeeRepository.countBillableEmployees(
-      client,
-      subscription.company_id,
-      subscription.firm_id,
-    );
-    return {
-      employeeCount,
-      pricing: calculateCompanyMonthlyPrice(planCode, employeeCount),
-    };
-  });
+const renewalQuoteSchema = z.object({
+  planCode: z.enum(["essential", "professional", "enterprise"]),
+  employeeCount: z.number().int().nonnegative(),
+  amountCents: z.number().int().positive().nullable(),
+});
 
-  if (quote.pricing.consultationRequired || quote.pricing.totalAmountCents === null) {
-    const paused = await updateAndVerifyProviderSubscription(
-      gateway,
-      subscription,
-      { status: "paused" },
-      job.id,
-      (remote) => remote.status === "paused",
-    );
-    await withPlatformContext(async (client) => {
-      const current = await companyBillingRepository.findByIdForFirm(
-        client,
-        subscription.id,
-        subscription.firm_id,
-      );
-      if (!current || current.company_id !== subscription.company_id) {
-        throw new ConflictError("A associação tenant da assinatura foi alterada.");
-      }
-      const eventRecorded = await companyBillingPaymentRepository.recordBillingEvent(
-        client,
-        {
-          firmId: current.firm_id,
-          companyId: current.company_id,
-          subscriptionId: current.id,
-          eventId: job.idempotency_key,
-          requestId: job.id,
-          topic: "worker_recurring_amount_sync",
-          providerPaymentId: null,
-          paymentStatus: "commercial_review_required",
-          amountCents: null,
-          metadata: { employeeCount: quote.employeeCount },
-        },
-      );
-      const updated = await companyBillingRepository.updateProviderSubscriptionState(
-        client,
-        current.id,
-        current.firm_id,
-        current.company_id,
-        {
-          providerStatus: paused.status ?? "paused",
-          localStatus: "paused",
-          nextPaymentAt: null,
-        },
-      );
-      if (!updated) throw new Error("Não foi possível suspender a cobrança automática.");
-      if (!eventRecorded) return;
-
-      await companyBillingRepository.addHistory(client, {
-        ...historyForWorker(current, "commercial_review_required", {
-          employeeCount: quote.employeeCount,
-          providerStatus: paused.status,
-        }),
-        newStatus: updated.status,
-      });
-      await companyBillingRepository.recordAudit(
-        client,
-        updated.firm_id,
-        null,
-        updated.id,
-        "update",
-        "renewal_requires_commercial_review",
-        { employeeCount: quote.employeeCount, jobId: job.id },
-      );
+async function syncRecurringAmount(job: CompanyBillingJobRow, gateway: CompanyBillingMercadoPagoClient) {
+  const prepared = await withPlatformContext(async (client) => {
+    const locked = await lockJobSubscription(client, job);
+    if (!locked || !renewalPeriod(locked.subscription, locked.claim)) return false;
+    if (locked.claim.payload.quote) return true;
+    const { subscription } = locked;
+    const planCode = getRenewalPlan(subscription.plan_code, subscription.pending_plan_code);
+    const company = await companyRepository.findByIdForFirm(client, subscription.company_id, subscription.firm_id);
+    if (!company) throw new Error("Empresa da assinatura não encontrada.");
+    const employeeCount = await employeeRepository.countBillableEmployees(client, subscription.company_id, subscription.firm_id);
+    const pricing = calculateCompanyMonthlyPrice(planCode, employeeCount);
+    await companyBillingJobsRepository.saveRenewalQuote(client, locked.claim, {
+      planCode, employeeCount, amountCents: pricing.totalAmountCents,
     });
-    return;
-  }
-
-  const amountCents = quote.pricing.totalAmountCents;
-  const periodEnd = new Date(subscription.current_period_end);
-  const remote = await updateAndVerifyProviderSubscription(
-    gateway,
-    subscription,
-    {
-      auto_recurring: {
-        transaction_amount: amountCents / 100,
-        currency_id: "BRL",
-      },
-    },
-    job.id,
-    (current) =>
-      current.status === "authorized"
-      && current.auto_recurring?.currency_id === "BRL"
-      && Math.round((current.auto_recurring.transaction_amount ?? NaN) * 100)
-        === amountCents,
-  );
+    return true;
+  });
+  if (!prepared) return;
 
   await withPlatformContext(async (client) => {
-    const updated = await companyBillingRepository.prepareRenewal(
-      client,
-      subscription.id,
-      subscription.firm_id,
-      quote.employeeCount,
-      amountCents,
+    const locked = await lockJobSubscription(client, job);
+    if (!locked) return;
+    const { subscription, claim } = locked;
+    const periodEnd = renewalPeriod(subscription, claim);
+    if (!periodEnd) return;
+    const { planCode, employeeCount, amountCents } = renewalQuoteSchema.parse(claim.payload.quote);
+    const { id, firm_id: firmId, company_id: companyId } = subscription;
+    const pause = amountCents === null;
+    const remote = await updateAndVerifyProviderSubscription(
+      gateway, subscription,
+      pause ? { status: "paused" }
+        : { auto_recurring: { transaction_amount: amountCents / 100, currency_id: "BRL" } },
+      job.id,
+      (current) => pause ? current.status === "paused"
+        : current.status === "authorized" && current.auto_recurring?.currency_id === "BRL"
+          && Math.round((current.auto_recurring.transaction_amount ?? NaN) * 100) === amountCents,
       periodEnd,
-      remote.status,
     );
-    if (!updated) return;
-    const eventRecorded = await companyBillingPaymentRepository.recordBillingEvent(
-      client,
-      {
-        firmId: updated.firm_id,
-        companyId: updated.company_id,
-        subscriptionId: updated.id,
-        eventId: job.idempotency_key,
-        requestId: job.id,
-        topic: "worker_recurring_amount_sync",
-        providerPaymentId: null,
-        paymentStatus: "recurring_amount_updated",
-        amountCents,
-        metadata: {
-          planCode,
-          employeeCount: quote.employeeCount,
-          effectiveAt: periodEnd.toISOString(),
-        },
-      },
-    );
-    if (!eventRecorded) return;
+    const updated = pause
+      ? await companyBillingRepository.updateProviderSubscriptionState(client, id, firmId, companyId, {
+          providerStatus: "paused", localStatus: "paused",
+        })
+      : await companyBillingRepository.prepareRenewal(client, id, firmId, employeeCount, amountCents, periodEnd, remote.status);
+    if (!updated) throw new ConflictError("A assinatura mudou durante a preparação da renovação.");
 
-    await companyBillingRepository.addHistory(client, {
-      ...historyForWorker(updated, "renewal_prepared", {
-        providerStatus: remote.status,
-        jobId: job.id,
-      }),
-      newPlanCode: planCode,
-      employeeCount: quote.employeeCount,
-      amountCents,
-      effectiveAt: periodEnd,
-    });
-    await companyBillingRepository.recordAudit(
-      client,
-      updated.firm_id,
-      null,
-      updated.id,
-      "update",
-      "sync_recurring_amount",
-      {
-        jobId: job.id,
-        planCode,
-        employeeCount: quote.employeeCount,
-        amountCents,
-        effectiveAt: periodEnd.toISOString(),
-      },
-    );
+    const event = pause ? "commercial_review_required" : "renewal_prepared";
+    const metadata = { planCode, employeeCount, amountCents, periodEnd: periodEnd.toISOString(), jobId: job.id };
+    if (await companyBillingPaymentRepository.recordBillingEvent(client, {
+      firmId, companyId, subscriptionId: id, eventId: job.idempotency_key, requestId: job.id,
+      topic: "worker_recurring_amount_sync", providerPaymentId: null,
+      paymentStatus: pause ? event : "recurring_amount_updated", amountCents, metadata,
+    })) {
+      await companyBillingRepository.addHistory(client, {
+        ...historyForWorker(subscription, event, metadata), newStatus: updated.status,
+        newPlanCode: planCode, employeeCount, amountCents, effectiveAt: periodEnd,
+      });
+      await companyBillingRepository.recordAudit(client, firmId, null, id, "update", event, metadata);
+    }
   });
 }
 
-async function cancelProviderSubscription(
-  job: CompanyBillingJobRow,
-  gateway: CompanyBillingMercadoPagoClient,
-): Promise<void> {
-  const subscription = await findJobSubscription(job);
-  if (!subscription.external_preapproval_id) return;
-  await updateAndVerifyProviderSubscription(
-    gateway,
-    subscription,
-    { status: "cancelled" },
-    job.id,
-    (remote) => ["cancelled", "canceled"].includes(remote.status ?? ""),
-  );
+async function reconcileCheckout(job: CompanyBillingJobRow, gateway: CompanyBillingMercadoPagoClient) {
+  await withPlatformContext(async (client) => {
+    const locked = await lockJobSubscription(client, job);
+    if (!locked || locked.subscription.external_preapproval_id) return;
+    const { subscription, claim } = locked;
+    const payerEmail = typeof claim.payload.payerEmail === "string" ? claim.payload.payerEmail : undefined;
+    const remote = await gateway.findPreapprovalByReference(subscription.id, payerEmail);
+    if (!remote) throw new Error("Contrato ainda não localizado no provedor.");
+    await bindProviderCheckout(client, subscription, remote, null);
+  });
+}
+
+async function cancelProviderSubscription(job: CompanyBillingJobRow, gateway: CompanyBillingMercadoPagoClient) {
+  await withPlatformContext(async (client) => {
+    const locked = await lockJobSubscription(client, job);
+    if (!locked) return;
+    const { subscription } = locked;
+    if (!subscription.external_preapproval_id) return;
+    await updateAndVerifyProviderSubscription(
+      gateway, subscription, { status: "canceled" }, job.id,
+      (remote) => ["cancelled", "canceled"].includes(remote.status ?? ""),
+    );
+    if (subscription.provider_status === "canceled") return;
+    await companyBillingRepository.updateProviderSubscriptionState(
+      client, subscription.id, subscription.firm_id, subscription.company_id,
+      { providerStatus: "canceled", localStatus: subscription.status },
+    );
+    await companyBillingRepository.recordAudit(client, subscription.firm_id, null, subscription.id,
+      "update", "mercadopago_cancellation_confirmed", {
+        jobId: job.id, atPeriodEnd: subscription.cancel_at_period_end,
+        effectiveAt: subscription.cancel_at_period_end ? subscription.current_period_end : subscription.cancelled_at,
+      });
+  });
 }
 
 async function updateAndVerifyProviderSubscription(
@@ -273,32 +186,40 @@ async function updateAndVerifyProviderSubscription(
   body: Parameters<CompanyBillingMercadoPagoClient["updatePreapproval"]>[1],
   idempotencyKey: string,
   verify: (remote: Awaited<ReturnType<CompanyBillingMercadoPagoClient["getPreapproval"]>>) => boolean,
+  periodEnd?: Date,
 ) {
   const externalId = subscription.external_preapproval_id;
   if (!externalId) throw new Error("A assinatura não possui vínculo com o Mercado Pago.");
+  async function readRemote() {
+    const remote = await gateway.getPreapproval(externalId!);
+    if (remote.id !== externalId || remote.external_reference !== subscription.id) {
+      throw new Error("O contrato remoto não corresponde à assinatura local.");
+    }
+    const due = parseProviderDate(remote.next_payment_date);
+    if (periodEnd && due && Math.abs(due.getTime() - periodEnd.getTime()) >= 86_400_000) {
+      throw new Error("O provedor já está em outro ciclo de renovação.");
+    }
+    return remote;
+  }
+  const before = await readRemote();
+  const remoteDue = parseProviderDate(before.next_payment_date);
+  if (verify(before)) return before;
+  if (periodEnd && (!remoteDue || before.status !== "authorized")) {
+    throw new Error("O provedor não confirmou o ciclo autorizado para alteração.");
+  }
+
   try {
     await gateway.updatePreapproval(externalId, body, idempotencyKey);
   } catch (error) {
-    const current = await gateway.getPreapproval(externalId);
-    if (
-      current.id === externalId
-      && current.external_reference === subscription.id
-      && verify(current)
-    ) {
-      return current;
-    }
+    const after = await readRemote();
+    if (verify(after)) return after;
     throw error;
   }
-  const current = await gateway.getPreapproval(externalId);
-  if (
-    current.id !== externalId
-    || current.external_reference !== subscription.id
-    || !verify(current)
-  ) {
-    throw new Error("O Mercado Pago não confirmou a atualização da assinatura.");
-  }
-  return current;
+  const after = await readRemote();
+  if (!verify(after)) throw new Error("O Mercado Pago não confirmou a atualização da assinatura.");
+  return after;
 }
+
 
 async function processJob(
   job: CompanyBillingJobRow,
@@ -310,6 +231,9 @@ async function processJob(
       return;
     case "sync_recurring_amount":
       await syncRecurringAmount(job, gateway);
+      return;
+    case "reconcile_checkout":
+      await reconcileCheckout(job, gateway);
       return;
     case "cancel_provider_subscription":
       await cancelProviderSubscription(job, gateway);
@@ -369,15 +293,15 @@ export async function runCompanyBillingWorkerOnce(
     for (const job of jobs) {
       try {
         await processJob(job, gateway);
-        await withPlatformContext((client) =>
-          companyBillingJobsRepository.complete(client, job.id));
-        processedJobs += 1;
+        const completed = await withPlatformContext((client) =>
+          companyBillingJobsRepository.complete(client, job));
+        if (completed) processedJobs += 1;
       } catch (error) {
         const errorCode = safeMercadoPagoErrorCode(error);
         await withPlatformContext((client) =>
           companyBillingJobsRepository.fail(
             client,
-            job.id,
+            job,
             errorCode,
             nextRetryAt(now, job.attempt_count),
             MAX_ATTEMPTS,

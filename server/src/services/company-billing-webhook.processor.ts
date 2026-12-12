@@ -16,8 +16,8 @@ import {
 } from "./company-billing-mercadopago.mapping.js";
 
 export interface CompanyBillingWebhookLookup {
-  findById(id: string): Promise<CompanySubscriptionRow | null>;
   findByExternalPreapproval(id: string): Promise<CompanySubscriptionRow | null>;
+  findInvoiceIdByPayment(id: string): Promise<string | null>;
 }
 
 export type ResolvedMercadoPagoNotification =
@@ -27,7 +27,6 @@ export type ResolvedMercadoPagoNotification =
       subscription: CompanySubscriptionRow;
       providerSubscription: ProviderPreapproval;
       localStatus: string;
-      nextPaymentAt: Date | null;
     }
   | {
       kind: "payment";
@@ -37,6 +36,9 @@ export type ResolvedMercadoPagoNotification =
       payment: ProviderPayment;
       amountCents: number;
       approvedAt: Date | null;
+      invoiceId: string;
+      cycleAt: Date;
+      providerUpdatedAt: Date;
       nextPaymentAt: Date | null;
     };
 
@@ -58,9 +60,6 @@ export function providerStatusDecision(
   if (providerStatus === "rejected") return "past_due";
   if (providerStatus === "authorized") {
     if (expiredTrial) return "pending";
-    if (subscription.status === "paused" && !subscription.cancel_at_period_end) {
-      return "pending";
-    }
     return subscription.status;
   }
   if (providerStatus === "pending") {
@@ -88,28 +87,18 @@ async function validateProviderSubscription(
   }
 }
 
-function validatePayment(
-  payment: ProviderPayment,
-  subscription: CompanySubscriptionRow,
-): { amountCents: number; approvedAt: Date | null } {
+function validatePayment(payment: ProviderPayment) {
   if (!payment.id || !payment.status || payment.currency_id !== "BRL") {
     throw new Error("O pagamento retornado pelo Mercado Pago está incompleto ou em moeda inesperada.");
   }
   const amountCents = moneyToCents(payment.transaction_amount);
-  const acceptedAmounts = [
-    subscription.amount_cents,
-    subscription.pending_amount_cents,
-    subscription.renewal_amount_cents,
-  ].filter((amount): amount is number => amount !== null);
-  if (!acceptedAmounts.includes(amountCents)) {
-    throw new Error("O valor do pagamento não corresponde a nenhum valor contratado.");
-  }
-
   const approvedAt = parseProviderDate(payment.date_approved);
   if (payment.status === "approved" && !approvedAt) {
     throw new Error("O pagamento aprovado não contém data de confirmação válida.");
   }
-  return { amountCents, approvedAt };
+  const providerUpdatedAt = parseProviderDate(payment.date_last_updated);
+  if (!providerUpdatedAt) throw new Error("Pagamento sem data de atualização do provedor.");
+  return { amountCents, approvedAt, providerUpdatedAt };
 }
 
 export async function resolveMercadoPagoNotification(
@@ -142,49 +131,45 @@ export async function resolveMercadoPagoNotification(
       subscription,
       providerSubscription,
       localStatus: providerStatusDecision(subscription, providerStatus),
-      nextPaymentAt: parseProviderDate(providerSubscription.next_payment_date),
     };
   }
 
   let providerPayment: ProviderPayment;
-  let providerSubscriptionId: string;
+  let invoice: ProviderInvoice | null;
 
   if (job.notification_topic === "subscription_authorized_payment") {
-    const invoice: ProviderInvoice = await gateway.getInvoice(job.provider_resource_id);
+    invoice = await gateway.getInvoice(job.provider_resource_id);
     requireProviderId(job.provider_resource_id, invoice.id);
     if (!invoice.preapproval_id || !invoice.payment?.id) {
       throw new Error("A fatura recorrente não possui assinatura ou pagamento associado.");
     }
-    providerSubscriptionId = invoice.preapproval_id;
-    providerPayment = await gateway.getPayment(invoice.payment.id);
-    requireProviderId(invoice.payment.id, providerPayment.id);
+    providerPayment = await gateway.getPayment(String(invoice.payment.id));
+    requireProviderId(String(invoice.payment.id), providerPayment.id);
   } else if (job.notification_topic === "payment") {
     providerPayment = await gateway.getPayment(job.provider_resource_id);
     requireProviderId(job.provider_resource_id, providerPayment.id);
-    if (!providerPayment.external_reference) {
-      throw new Error("O pagamento não possui referência externa para conciliação.");
-    }
-    const subscription = await lookup.findById(providerPayment.external_reference);
-    if (!subscription?.external_preapproval_id) {
-      throw new Error("O pagamento não corresponde a uma assinatura recorrente local.");
-    }
-    providerSubscriptionId = subscription.external_preapproval_id;
+    const paymentId = Number(providerPayment.id);
+    if (!Number.isSafeInteger(paymentId) || paymentId <= 0) throw new Error("Identificador de pagamento inválido.");
+    const knownInvoice = await lookup.findInvoiceIdByPayment(String(paymentId));
+    invoice = knownInvoice ? await gateway.getInvoice(knownInvoice) : await gateway.findInvoiceByPayment(paymentId);
+    if (knownInvoice) requireProviderId(knownInvoice, invoice?.id);
+    if (!knownInvoice && invoice) requireProviderId(String(paymentId), invoice.payment?.id);
   } else {
     throw new Error("O tipo de notificação Mercado Pago não é suportado.");
   }
 
-  const subscription = await lookup.findByExternalPreapproval(providerSubscriptionId);
-  if (!subscription) throw new Error("A assinatura externa não está vinculada localmente.");
-  const providerSubscription = await gateway.getPreapproval(providerSubscriptionId);
-  await validateProviderSubscription(providerSubscription, subscription);
-  const { amountCents, approvedAt } = validatePayment(providerPayment, subscription);
-
-  if (
-    providerPayment.status === "approved"
-    && providerSubscription.status !== "authorized"
-  ) {
-    throw new Error("Pagamento recebido para assinatura não autorizada pelo Mercado Pago.");
+  const cycleAt = parseProviderDate(invoice?.debit_date);
+  if (!invoice?.id || !invoice.preapproval_id || !cycleAt) {
+    throw new Error("Não foi possível identificar a fatura e o ciclo do pagamento recorrente.");
   }
+  const subscription = await lookup.findByExternalPreapproval(invoice.preapproval_id);
+  if (!subscription) throw new Error("A assinatura externa não está vinculada localmente.");
+  if (providerPayment.external_reference && providerPayment.external_reference !== subscription.id) {
+    throw new Error("O pagamento não pertence à assinatura indicada pela fatura.");
+  }
+  const providerSubscription = await gateway.getPreapproval(invoice.preapproval_id);
+  await validateProviderSubscription(providerSubscription, subscription);
+  const { amountCents, approvedAt, providerUpdatedAt } = validatePayment(providerPayment);
 
   return {
     kind: "payment",
@@ -194,114 +179,102 @@ export async function resolveMercadoPagoNotification(
     payment: providerPayment,
     amountCents,
     approvedAt,
+    invoiceId: String(invoice.id),
+    cycleAt,
+    providerUpdatedAt,
     nextPaymentAt: parseProviderDate(providerSubscription.next_payment_date),
   };
 }
 
+const DAY_MS = 86_400_000;
+
+function sameCycle(left: Date, right: string | Date | null | undefined): boolean {
+  return right != null && Math.abs(left.getTime() - new Date(right).getTime()) < DAY_MS;
+}
+
+function nextMonthlyCycle(cycle: Date): Date {
+  const next = new Date(cycle);
+  const day = next.getUTCDate();
+  next.setUTCDate(1);
+  next.setUTCMonth(next.getUTCMonth() + 1);
+  const monthEnd = new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 0));
+  next.setUTCDate(Math.min(day, monthEnd.getUTCDate()));
+  return next;
+}
+
 export function getPaymentApplication(
   subscription: CompanySubscriptionRow,
-  payment: { status?: string },
-  amountCents: number,
-  approvalAlreadyApplied = false,
+  notification: Extract<ResolvedMercadoPagoNotification, { kind: "payment" }>,
 ) {
+  const { payment, amountCents, cycleAt, providerUpdatedAt, nextPaymentAt, providerSubscription } = notification;
+  if (subscription.status === "cancelled"
+    || (subscription.status === "expired" && !subscription.trial_started_at)) {
+    return { reason: "terminal_subscription" } as const;
+  }
+
   const approved = payment.status === "approved";
-  if (approved && approvalAlreadyApplied) {
+  const reversal = ["refunded", "charged_back", "cancelled"].includes(payment.status ?? "");
+  const failed = payment.status === "rejected" || reversal;
+  if (!approved && !failed) return { reason: "non_final_payment" } as const;
+
+  const samePayment = subscription.last_payment_id === String(payment.id);
+  const lastCycle = subscription.last_payment_cycle_at;
+  const sameAppliedCycle = sameCycle(cycleAt, lastCycle);
+  const renewal = sameCycle(cycleAt, subscription.current_period_end);
+  if (samePayment && subscription.last_payment_status === payment.status) {
+    return { reason: "duplicate_payment_status" } as const;
+  }
+  if (samePayment && reversal && subscription.last_payment_status === "approved") {
     return {
-      localStatus: subscription.status,
+      reason: "applied",
       appliedPlanCode: null,
       appliedEmployeeCount: null,
       appliedAmountCents: null,
       clearPendingPlan: false,
-      duplicateApproval: true,
-    };
+      nextPaymentAt: null,
+    } as const;
+  }
+  if (sameAppliedCycle && subscription.last_payment_status === "approved") {
+    return { reason: "cycle_already_paid" } as const;
   }
 
-  const failureStatuses = new Set([
-    "rejected",
-    "cancelled",
-    "refunded",
-    "charged_back",
-  ]);
-  const expiredTrial = subscription.status === "expired"
-    && subscription.trial_started_at !== null;
-  if (!approved && !failureStatuses.has(payment.status ?? "")) {
-    return {
-      localStatus: subscription.status,
-      appliedPlanCode: null,
-      appliedEmployeeCount: null,
-      appliedAmountCents: null,
-      clearPendingPlan: false,
-      duplicateApproval: false,
-    };
+  const startedAt = new Date(subscription.created_at);
+  const recurring = providerSubscription.auto_recurring;
+  const providerStart = recurring && "start_date" in recurring && typeof recurring.start_date === "string"
+    ? parseProviderDate(recurring.start_date) : null;
+  // Trial records may also store their free window in the current period columns.
+  const trialWindow = subscription.trial_started_at && subscription.trial_ends_at
+    && new Date(subscription.current_period_start ?? 0).getTime() === new Date(subscription.trial_started_at).getTime()
+    && new Date(subscription.current_period_end ?? 0).getTime() === new Date(subscription.trial_ends_at).getTime();
+  const initial = ((!subscription.current_period_start && !subscription.current_period_end) || trialWindow)
+    && !lastCycle && cycleAt.getTime() >= startedAt.getTime() - DAY_MS
+    && (providerStart ? sameCycle(cycleAt, providerStart) : cycleAt < nextMonthlyCycle(startedAt));
+  if ((!sameAppliedCycle && !renewal && !initial)
+    || (lastCycle && !sameAppliedCycle && cycleAt.getTime() < new Date(lastCycle).getTime())
+    || cycleAt.getTime() > providerUpdatedAt.getTime() + DAY_MS) {
+    return { reason: "different_cycle" } as const;
+  }
+  if (approved && providerSubscription.status !== "authorized") {
+    return { reason: "provider_subscription_unavailable" } as const;
   }
 
-  if (!approved) {
-    return {
-      localStatus: subscription.status === "cancelled"
-        || (subscription.status === "expired" && !expiredTrial)
-        ? subscription.status
-        : "past_due",
-      appliedPlanCode: null,
-      appliedEmployeeCount: null,
-      appliedAmountCents: null,
-      clearPendingPlan: false,
-      duplicateApproval: false,
-    };
-  }
+  const preparedRenewal = renewal && (!sameAppliedCycle || !subscription.current_period_start
+    || !sameCycle(cycleAt, subscription.current_period_start))
+    && sameCycle(cycleAt, subscription.renewal_prepared_for_period_end)
+    && subscription.renewal_amount_cents !== null;
+  const applyPlan = preparedRenewal && subscription.pending_plan_code !== null
+    && sameCycle(cycleAt, subscription.plan_change_effective_at);
+  const expectedAmount = preparedRenewal ? subscription.renewal_amount_cents : subscription.amount_cents;
+  if (amountCents !== expectedAmount) return { reason: "unexpected_amount" } as const;
 
-  const pendingIsEffective = Boolean(
-    subscription.pending_plan_code
-      && subscription.pending_amount_cents === amountCents,
-  );
-  const renewalMatches = subscription.renewal_amount_cents === amountCents;
-  const currentMatches = subscription.amount_cents === amountCents;
-
-  if (!pendingIsEffective && !renewalMatches && !currentMatches) {
-    throw new Error("O valor aprovado não corresponde ao ciclo de cobrança esperado.");
-  }
-
-  if (
-    subscription.status === "cancelled"
-    || (subscription.status === "expired" && !expiredTrial)
-  ) {
-    return {
-      localStatus: subscription.status,
-      appliedPlanCode: null,
-      appliedEmployeeCount: null,
-      appliedAmountCents: null,
-      clearPendingPlan: false,
-      duplicateApproval: false,
-    };
-  }
-
-  if (pendingIsEffective) {
-    return {
-      localStatus: "active",
-      appliedPlanCode: subscription.pending_plan_code,
-      appliedEmployeeCount: subscription.pending_employee_count,
-      appliedAmountCents: subscription.pending_amount_cents,
-      clearPendingPlan: true,
-      duplicateApproval: false,
-    };
-  }
-
-  if (renewalMatches) {
-    return {
-      localStatus: "active",
-      appliedPlanCode: subscription.pending_plan_code ?? subscription.plan_code,
-      appliedEmployeeCount: subscription.renewal_employee_count,
-      appliedAmountCents: subscription.renewal_amount_cents,
-      clearPendingPlan: subscription.pending_plan_code !== null,
-      duplicateApproval: false,
-    };
-  }
-
+  const nominalNext = nextMonthlyCycle(cycleAt);
+  const next = nextPaymentAt && sameCycle(nominalNext, nextPaymentAt) ? nextPaymentAt : nominalNext;
   return {
-    localStatus: "active",
-    appliedPlanCode: null,
-    appliedEmployeeCount: null,
-    appliedAmountCents: null,
-    clearPendingPlan: false,
-    duplicateApproval: false,
-  };
+    reason: "applied",
+    appliedPlanCode: approved && applyPlan ? subscription.pending_plan_code : null,
+    appliedEmployeeCount: approved && preparedRenewal ? subscription.renewal_employee_count : null,
+    appliedAmountCents: approved && preparedRenewal ? subscription.renewal_amount_cents : null,
+    clearPendingPlan: approved && applyPlan,
+    nextPaymentAt: approved ? next : null,
+  } as const;
 }

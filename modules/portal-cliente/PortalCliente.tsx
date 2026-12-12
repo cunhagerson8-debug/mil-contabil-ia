@@ -3,10 +3,11 @@ import {
   LayoutGrid, FileText, MessageSquare, Download,
   CheckCircle2, Clock, Calendar, Send, X, User, Loader2,
 } from "lucide-react";
-import { portalApi } from "../../services/portalApi";
+import { portalApi, type PortalMessageDto } from "../../services/portalApi";
 import { clientsApi } from "../../services/clientsApi";
 import { PortalDocument, PortalGuide, PortalMessage } from "./types";
 import { Client } from "../clientes/types";
+import { useAuth } from "../auth/AuthContext";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -47,14 +48,18 @@ function adaptGuide(dto: any): PortalGuide {
     dataDisponibilizacao: dto.dataDisponibilizacao,
   };
 }
-function adaptMessage(dto: any): PortalMessage {
+const messageStatus: Record<PortalMessageDto["status"], PortalMessage["status"]> = {
+  enviada: "Enviada", lida: "Lida", respondida: "Respondida", aguardando: "Aguardando",
+};
+
+function adaptMessage(dto: PortalMessageDto): PortalMessage {
   return {
     id: dto.id,
     clientId: dto.clientId,
     assunto: dto.assunto,
     corpo: dto.corpo,
-    remetente: dto.remetente,
-    status: dto.status,
+    remetente: dto.remetente === "escritorio" ? "Escritório" : "Cliente",
+    status: messageStatus[dto.status],
     data: dto.data,
     respostaId: dto.respostaId,
   };
@@ -193,42 +198,67 @@ const GuiasTab = ({ clientId }: { clientId: string }) => {
 };
 
 const MensagensTab = ({ clientId }: { clientId: string }) => {
+  const { hasRole } = useAuth();
+  const isStaff = hasRole("firm_owner", "accountant");
+  const canSend = isStaff || hasRole("company_manager", "company_user");
   const [newMsg, setNewMsg] = useState("");
   const [messages, setMessages] = useState<PortalMessage[]>([]);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [replyTo, setReplyTo] = useState<PortalMessage | null>(null);
+  const [markingRead, setMarkingRead] = useState<string | null>(null);
+  const [messageError, setMessageError] = useState("");
 
   useEffect(() => {
     let cancelled = false;
     portalApi.listMessages(clientId).then((data) => {
       if (!cancelled) setMessages(data.map(adaptMessage).sort((a, b) => new Date(a.data).getTime() - new Date(b.data).getTime()));
-    }).catch(() => {}).finally(() => { if (!cancelled) setLoading(false); });
+    }).catch(() => { if (!cancelled) setMessageError("Não foi possível carregar as mensagens."); })
+      .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, [clientId]);
 
   async function handleSend() {
     if (!newMsg.trim()) return;
     setSending(true);
+    setMessageError("");
     try {
       const msg = await portalApi.createMessage({
         clientId,
         assunto: "Mensagem",
         corpo: newMsg.trim(),
-        remetente: "cliente",
+        remetente: isStaff ? "escritorio" : "cliente",
+        respostaId: replyTo?.id,
       });
       setMessages((prev) => [...prev, adaptMessage(msg)]);
       setNewMsg("");
-    } catch {
-      // silent
+      setReplyTo(null);
+    } catch (error) {
+      setMessageError(error instanceof Error ? error.message : "Não foi possível enviar a mensagem.");
     } finally {
       setSending(false);
     }
   }
 
+  async function markRead(id: string) {
+    setMarkingRead(id);
+    setMessageError("");
+    try {
+      const updated = adaptMessage(await portalApi.updateMessageStatus(id, "lida"));
+      setMessages((prev) => prev.map((message) => message.id === id ? updated : message));
+    } catch (error) {
+      setMessageError(error instanceof Error ? error.message : "Não foi possível marcar a mensagem como lida.");
+    } finally {
+      setMarkingRead(null);
+    }
+  }
+
   if (loading) return <div className="flex items-center justify-center py-12 text-slate-400"><Loader2 size={20} className="animate-spin mr-2" />Carregando...</div>;
 
+  const messagesById = new Map(messages.map((message) => [message.id, message]));
   return (
     <div className="flex flex-col gap-4">
+      {messageError && <p role="alert" className="text-sm text-red-700">{messageError}</p>}
       <div className="space-y-3 max-h-[480px] overflow-y-auto pr-1">
         {messages.length === 0 && (
           <div className="text-center py-12 text-slate-400">
@@ -238,6 +268,8 @@ const MensagensTab = ({ clientId }: { clientId: string }) => {
         )}
         {messages.map((msg) => {
           const isEscritorio = msg.remetente === "Escritório";
+          const isReceived = canSend && isEscritorio !== isStaff;
+          const original = msg.respostaId && messagesById.get(msg.respostaId);
           return (
             <div key={msg.id} className={`flex gap-3 ${isEscritorio ? "flex-row-reverse" : ""}`}>
               <div className={`w-8 h-8 rounded-full shrink-0 flex items-center justify-center font-bold text-xs ${isEscritorio ? "bg-blue-600 text-white" : "bg-slate-200 text-slate-600"}`}>
@@ -248,12 +280,22 @@ const MensagensTab = ({ clientId }: { clientId: string }) => {
                   <p className={`text-[10px] font-black uppercase tracking-widest mb-1.5 ${isEscritorio ? "text-blue-200" : "text-slate-400"}`}>
                     {msg.assunto}
                   </p>
+                  {original && <p className={`mb-2 truncate text-xs ${isEscritorio ? "text-blue-100" : "text-slate-500"}`}>Em resposta a {original.assunto}</p>}
                   <p className={`text-sm leading-relaxed ${isEscritorio ? "text-white" : "text-slate-700"}`}>{msg.corpo}</p>
                 </div>
                 <p className="text-[10px] text-slate-400 mt-1 px-1">
                   {new Date(msg.data).toLocaleDateString("pt-BR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}
                   {" · "}{msg.remetente}
+                  {" · "}{msg.status}
                 </p>
+                <div className="flex gap-3 px-1 text-xs font-semibold text-blue-700">
+                  {canSend && <button type="button" onClick={() => setReplyTo(msg)}>Responder</button>}
+                  {isReceived && (msg.status === "Enviada" || msg.status === "Aguardando") && (
+                    <button type="button" disabled={markingRead !== null} onClick={() => void markRead(msg.id)}>
+                      {markingRead === msg.id ? "Marcando…" : "Marcar como lida"}
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           );
@@ -261,11 +303,19 @@ const MensagensTab = ({ clientId }: { clientId: string }) => {
       </div>
 
       {/* Compose */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 mt-2">
+      {canSend && <div className="bg-white rounded-2xl border border-slate-200 p-4 mt-2">
+        {replyTo && (
+          <div className="mb-2 flex items-center justify-between gap-2 text-sm text-slate-600">
+            <span className="truncate">Respondendo a {replyTo.assunto}</span>
+            <button type="button" className="shrink-0 font-semibold text-blue-700" onClick={() => setReplyTo(null)}>
+              Cancelar resposta
+            </button>
+          </div>
+        )}
         <textarea
           value={newMsg}
           onChange={(e) => setNewMsg(e.target.value)}
-          placeholder="Escreva uma mensagem para o escritório..."
+          placeholder={isStaff ? "Escreva uma mensagem para o cliente..." : "Escreva uma mensagem para o escritório..."}
           rows={3}
           className="w-full text-sm text-slate-700 placeholder-slate-400 resize-none focus:outline-none"
         />
@@ -278,7 +328,7 @@ const MensagensTab = ({ clientId }: { clientId: string }) => {
             {sending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />} Enviar
           </button>
         </div>
-      </div>
+      </div>}
     </div>
   );
 };
@@ -371,7 +421,7 @@ export default function PortalCliente() {
         <>
           {tab === "Documentos" && <DocumentsTab clientId={activeClient} />}
           {tab === "Guias"      && <GuiasTab clientId={activeClient} />}
-          {tab === "Mensagens"  && <MensagensTab clientId={activeClient} />}
+          {tab === "Mensagens"  && <MensagensTab key={activeClient} clientId={activeClient} />}
         </>
       )}
     </div>

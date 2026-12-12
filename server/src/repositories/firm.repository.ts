@@ -1,5 +1,71 @@
 import type { PoolClient } from "pg";
 
+export async function readPlatformDashboard(client: PoolClient) {
+  const { rows: [row] } = await client.query(`
+    WITH visible_firms AS (
+      SELECT id FROM firms WHERE deleted_at IS NULL
+    ), visible_companies AS (
+      SELECT c.id, c.firm_id, c.nome_fantasia, c.status
+      FROM companies c JOIN visible_firms f ON f.id = c.firm_id
+      WHERE c.deleted_at IS NULL
+    )
+    SELECT
+      COALESCE((
+        SELECT jsonb_agg(jsonb_build_object(
+          'id', c.id, 'nomeFantasia', c.nome_fantasia,
+          'status', CASE c.status WHEN 'ativa' THEN 'Ativa' WHEN 'inativa' THEN 'Inativa'
+            WHEN 'em_abertura' THEN 'Em Abertura' ELSE 'Em Encerramento' END,
+          'certificadoDigitalValidade', cert.valid_until
+        ) ORDER BY c.nome_fantasia, c.id)
+        FROM visible_companies c
+        LEFT JOIN LATERAL (
+          SELECT valid_until FROM digital_certificates
+          WHERE company_id = c.id AND revoked_at IS NULL
+          ORDER BY valid_until DESC LIMIT 1
+        ) cert ON true
+      ), '[]'::jsonb) AS companies,
+      COALESCE((
+        SELECT jsonb_agg(jsonb_build_object(
+          'companyId', cl.company_id,
+          'status', CASE cl.status WHEN 'ativo' THEN 'Ativo' WHEN 'inativo' THEN 'Inativo' ELSE 'Prospecto' END
+        ))
+        FROM clients cl JOIN visible_firms f ON f.id = cl.firm_id
+        WHERE cl.deleted_at IS NULL AND (cl.company_id IS NULL OR EXISTS (
+          SELECT 1 FROM visible_companies c WHERE c.id = cl.company_id AND c.firm_id = cl.firm_id
+        ))
+      ), '[]'::jsonb) AS clients,
+      COALESCE((
+        SELECT jsonb_agg(jsonb_build_object(
+          'id', o.id, 'companyId', o.company_id, 'nome', o.nome,
+          'competencia', o.competencia, 'vencimento', o.vencimento, 'valor', o.valor,
+          'status', CASE o.status WHEN 'vencida' THEN 'Vencida' WHEN 'em_dia' THEN 'Em Dia'
+            WHEN 'proxima_vencimento' THEN 'Próxima do Vencimento' ELSE 'Não Aplicável' END
+        ) ORDER BY o.vencimento, o.id)
+        FROM tax_obligations o JOIN visible_companies c ON c.id = o.company_id AND c.firm_id = o.firm_id
+        WHERE o.deleted_at IS NULL
+      ), '[]'::jsonb) AS obligations,
+      COALESCE((
+        SELECT jsonb_agg(jsonb_build_object(
+          'companyId', i.company_id, 'status', 'Emitida',
+          'dataEmissao', i.data_emissao, 'valorTotal', i.valor_total
+        ))
+        FROM invoices i JOIN visible_companies c ON c.id = i.company_id AND c.firm_id = i.firm_id
+        WHERE i.status = 'emitida' AND i.data_emissao >= date_trunc('month', CURRENT_DATE) - interval '6 months'
+      ), '[]'::jsonb) AS invoices,
+      COALESCE((
+        SELECT jsonb_agg(jsonb_build_object(
+          'id', a.id, 'companyId', a.company_id, 'title', a.title,
+          'severity', a.severity, 'category', a.category, 'read', a.read
+        ) ORDER BY a.created_at DESC, a.id)
+        FROM alerts a JOIN visible_firms f ON f.id = a.firm_id
+        WHERE a.company_id IS NULL OR EXISTS (
+          SELECT 1 FROM visible_companies c WHERE c.id = a.company_id AND c.firm_id = a.firm_id
+        )
+      ), '[]'::jsonb) AS alerts
+  `);
+  return row;
+}
+
 export interface FirmRow {
   id: string;
   name: string;

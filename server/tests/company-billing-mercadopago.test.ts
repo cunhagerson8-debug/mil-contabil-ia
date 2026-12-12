@@ -94,6 +94,7 @@ function makeJob(
     attempt_count: 1,
     available_at: "2026-01-01T00:00:00.000Z",
     locked_at: "2026-01-01T00:00:00.000Z",
+    claim_token: "fixture-attempt",
     last_error_code: null,
   };
 }
@@ -148,11 +149,12 @@ test("checkout mapping sends the backend amount and defers trial billing until i
 test("payment notifications resolve through verified provider resources and tenant subscription", async () => {
   const subscription = makeSubscription();
   const providerPayment = {
-    id: "payment-456",
+    id: 456,
     status: "approved",
     currency_id: "BRL",
     transaction_amount: 99,
     date_approved: "2026-01-15T12:00:00.000Z",
+    date_last_updated: "2026-01-15T12:00:01.000Z",
     external_reference: subscription.id,
   } as ProviderPayment;
   const providerPreapproval = {
@@ -164,6 +166,8 @@ test("payment notifications resolve through verified provider resources and tena
   const gateway = {
     getPayment: async () => providerPayment,
     getPreapproval: async () => providerPreapproval,
+    findInvoiceByPayment: async () => ({ id: "567", preapproval_id: providerSubscriptionId, debit_date: "2026-01-15T12:00:00Z", payment: { id: "456", status: "approved", status_detail: "accredited" } }),
+    findPreapprovalByReference: async () => null,
     getInvoice: async () => {
       throw new Error("Invoice lookup was not expected.");
     },
@@ -172,10 +176,10 @@ test("payment notifications resolve through verified provider resources and tena
   } satisfies CompanyBillingMercadoPagoClient;
 
   const result = await resolveMercadoPagoNotification(
-    makeJob("payment", providerPayment.id!),
+    makeJob("payment", String(providerPayment.id)),
     gateway,
     {
-      findById: async (id) => id === subscription.id ? subscription : null,
+      findInvoiceIdByPayment: async () => null,
       findByExternalPreapproval: async (id) =>
         id === providerSubscriptionId ? subscription : null,
     },
@@ -193,11 +197,12 @@ test("payment notifications reject mismatched provider subscription references",
   const subscription = makeSubscription();
   const gateway = {
     getPayment: async () => ({
-      id: "payment-456",
+      id: 456,
       status: "approved",
       currency_id: "BRL",
       transaction_amount: 99,
       date_approved: "2026-01-15T12:00:00.000Z",
+    date_last_updated: "2026-01-15T12:00:01.000Z",
       external_reference: subscription.id,
     } as ProviderPayment),
     getPreapproval: async () => ({
@@ -205,6 +210,8 @@ test("payment notifications reject mismatched provider subscription references",
       external_reference: "another-subscription",
       status: "authorized",
     } as ProviderPreapproval),
+    findInvoiceByPayment: async () => ({ id: "567", preapproval_id: providerSubscriptionId, debit_date: "2026-01-15T12:00:00Z", payment: { id: "456", status: "approved", status_detail: "accredited" } }),
+    findPreapprovalByReference: async () => null,
     getInvoice: async () => {
       throw new Error("Invoice lookup was not expected.");
     },
@@ -214,10 +221,10 @@ test("payment notifications reject mismatched provider subscription references",
 
   await assert.rejects(
     resolveMercadoPagoNotification(
-      makeJob("payment", "payment-456"),
+      makeJob("payment", "456"),
       gateway,
       {
-        findById: async () => subscription,
+        findInvoiceIdByPayment: async () => null,
         findByExternalPreapproval: async () => subscription,
       },
     ),
@@ -225,45 +232,54 @@ test("payment notifications reject mismatched provider subscription references",
   );
 });
 
-test("payment statuses activate only verified approval and handle an expired trial", () => {
-  const expiredTrial = makeSubscription({
-    status: "expired",
-    trial_started_at: "2026-01-01T00:00:00.000Z",
-    trial_ends_at: "2026-01-18T00:00:00.000Z",
+function decision(
+  subscription: CompanySubscriptionRow,
+  status: string,
+  cycle = "2026-01-15T12:00:00Z",
+  amountCents = 9900,
+  id = 456,
+) {
+  return getPaymentApplication(subscription, {
+    payment: { id, status },
+    providerSubscription: { status: "authorized" },
+    cycleAt: new Date(cycle),
+    providerUpdatedAt: new Date(new Date(cycle).getTime() + 1000),
+    amountCents,
+    nextPaymentAt: null,
   });
-  assert.equal(
-    getPaymentApplication(expiredTrial, { status: "approved" }, 9900).localStatus,
-    "active",
-  );
-  assert.equal(
-    getPaymentApplication(expiredTrial, { status: "rejected" }, 9900).localStatus,
-    "past_due",
-  );
-  assert.equal(
-    getPaymentApplication(makeSubscription({ status: "trialing" }), {
-      status: "pending",
-    }, 9900).localStatus,
-    "trialing",
-  );
-  assert.equal(
-    getPaymentApplication(makeSubscription({ status: "pending" }), {
-      status: "rejected",
-    }, 9900).localStatus,
-    "past_due",
-  );
+}
+
+test("regularização só aplica o pagamento vigente e preserva contratos cancelados", () => {
+  const pending = makeSubscription({ status: "pending" });
+  assert.equal(decision(pending, "pending").reason, "non_final_payment");
+  assert.equal(decision(pending, "rejected").reason, "applied");
+  assert.equal(decision(pending, "approved").reason, "applied");
+  assert.equal(decision(makeSubscription({ status: "cancelled" }), "approved").reason, "terminal_subscription");
+  const active = makeSubscription({
+    status: "active", last_payment_id: "456", last_payment_status: "approved",
+    last_payment_cycle_at: "2026-01-15T12:00:00Z",
+    current_period_start: "2026-01-15T12:00:00Z", current_period_end: "2026-02-15T12:00:00Z",
+  });
+  assert.equal(decision(active, "approved").reason, "duplicate_payment_status");
+  assert.equal(decision(active, "rejected", undefined, 9900, 455).reason, "cycle_already_paid");
+  assert.equal(decision(active, "refunded").reason, "applied");
+  assert.equal(decision(active, "approved", "2026-03-15T12:00:00Z", 9900, 457).reason, "different_cycle");
 });
 
-test("renewal recalculation applies the scheduled plan with its new employee count", () => {
-  const renewal = getPaymentApplication(makeSubscription({
-    status: "active",
-    pending_plan_code: "professional",
-    pending_employee_count: 11,
-    pending_amount_cents: 22900,
-    renewal_employee_count: 12,
-    renewal_amount_cents: 25900,
-  }), { status: "approved" }, 25900);
-
-  assert.equal(renewal.localStatus, "active");
+test("renovação aplica o plano preparado apenas no ciclo e valor previstos", () => {
+  const active = makeSubscription({
+    status: "active", current_period_start: "2026-01-15T12:00:00Z",
+    current_period_end: "2026-02-15T12:00:00Z", last_payment_cycle_at: "2026-01-15T12:00:00Z",
+    last_payment_id: "455", last_payment_status: "approved",
+    pending_plan_code: "professional", pending_employee_count: 11, pending_amount_cents: 22900,
+    plan_change_effective_at: "2026-02-15T12:00:00Z", renewal_prepared_for_period_end: "2026-02-15T12:00:00Z",
+    renewal_employee_count: 12, renewal_amount_cents: 25900,
+  });
+  assert.equal(decision(active, "approved", "2026-01-15T12:00:00Z", 25900).reason, "cycle_already_paid");
+  assert.equal(decision(active, "approved", "2026-02-15T12:00:00Z", 9900).reason, "unexpected_amount");
+  const renewal = decision(active, "approved", "2026-02-15T12:00:00Z", 25900);
+  assert.equal(renewal.reason, "applied");
+  if (renewal.reason !== "applied") return;
   assert.equal(renewal.appliedPlanCode, "professional");
   assert.equal(renewal.appliedEmployeeCount, 12);
   assert.equal(renewal.appliedAmountCents, 25900);
@@ -282,6 +298,8 @@ test("confirmed provider cancellation is applied even when cancellation was sche
       status: "cancelled",
     } as ProviderPreapproval),
     getPayment: async () => ({} as ProviderPayment),
+    findInvoiceByPayment: async () => ({ id: "567", preapproval_id: providerSubscriptionId, debit_date: "2026-01-15T12:00:00Z", payment: { id: "456", status: "approved", status_detail: "accredited" } }),
+    findPreapprovalByReference: async () => null,
     getInvoice: async () => ({}),
     createPreapproval: async () => ({} as ProviderPreapproval),
     updatePreapproval: async () => ({} as ProviderPreapproval),
@@ -290,7 +308,7 @@ test("confirmed provider cancellation is applied even when cancellation was sche
     makeJob("subscription_preapproval", providerSubscriptionId),
     gateway,
     {
-      findById: async () => subscription,
+      findInvoiceIdByPayment: async () => null,
       findByExternalPreapproval: async () => subscription,
     },
   );
@@ -310,6 +328,8 @@ test("suspension is applied only when the provider reports a paused subscription
       status: "paused",
     } as ProviderPreapproval),
     getPayment: async () => ({} as ProviderPayment),
+    findInvoiceByPayment: async () => ({ id: "567", preapproval_id: providerSubscriptionId, debit_date: "2026-01-15T12:00:00Z", payment: { id: "456", status: "approved", status_detail: "accredited" } }),
+    findPreapprovalByReference: async () => null,
     getInvoice: async () => ({}),
     createPreapproval: async () => ({} as ProviderPreapproval),
     updatePreapproval: async () => ({} as ProviderPreapproval),
@@ -318,7 +338,7 @@ test("suspension is applied only when the provider reports a paused subscription
     makeJob("subscription_preapproval", providerSubscriptionId),
     gateway,
     {
-      findById: async () => subscription,
+      findInvoiceIdByPayment: async () => null,
       findByExternalPreapproval: async () => subscription,
     },
   );
@@ -329,7 +349,7 @@ test("suspension is applied only when the provider reports a paused subscription
   }
 });
 
-test("provider reauthorization moves paused subscriptions to pending until a payment is approved", async () => {
+test("provider reauthorization keeps paused subscriptions blocked until a payment is approved", async () => {
   const subscription = makeSubscription({
     status: "paused",
     provider_status: "paused",
@@ -342,6 +362,8 @@ test("provider reauthorization moves paused subscriptions to pending until a pay
       status: "authorized",
     } as ProviderPreapproval),
     getPayment: async () => ({} as ProviderPayment),
+    findInvoiceByPayment: async () => ({ id: "567", preapproval_id: providerSubscriptionId, debit_date: "2026-01-15T12:00:00Z", payment: { id: "456", status: "approved", status_detail: "accredited" } }),
+    findPreapprovalByReference: async () => null,
     getInvoice: async () => ({}),
     createPreapproval: async () => ({} as ProviderPreapproval),
     updatePreapproval: async () => ({} as ProviderPreapproval),
@@ -350,14 +372,14 @@ test("provider reauthorization moves paused subscriptions to pending until a pay
     makeJob("subscription_preapproval", providerSubscriptionId),
     gateway,
     {
-      findById: async () => subscription,
+      findInvoiceIdByPayment: async () => null,
       findByExternalPreapproval: async () => subscription,
     },
   );
 
   assert.equal(result.kind, "subscription");
   if (result.kind === "subscription") {
-    assert.equal(result.localStatus, "pending");
+    assert.equal(result.localStatus, "paused");
   }
   assert.equal(
     providerStatusDecision({
@@ -374,30 +396,13 @@ test("provider reauthorization moves paused subscriptions to pending until a pay
     }, "authorized"),
     "paused",
   );
-  assert.equal(
-    getPaymentApplication(
-      makeSubscription({ status: "pending" }),
-      { status: "approved" },
-      9900,
-    ).localStatus,
-    "active",
-  );
-
-  const duplicateApproval = getPaymentApplication(
-    makeSubscription({ status: "pending" }),
-    { status: "approved" },
-    9900,
-    true,
-  );
-  assert.equal(duplicateApproval.duplicateApproval, true);
-  assert.equal(duplicateApproval.localStatus, "pending");
 });
 
 test("webhook retries are verified per attempt without widening the replay window", () => {
   const secret = "local-test-secret";
   const firstTimestamp = 1_800_000_000;
   const retryTimestamp = firstTimestamp + 15 * 60;
-  const dataId = "payment-456";
+  const dataId = "456";
   const firstRequestId = "request-1";
   const retryRequestId = "request-2";
   const firstSignature = signedWebhook(

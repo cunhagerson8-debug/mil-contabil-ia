@@ -11,7 +11,7 @@
 
 import { TaxObligation } from "../modules/obrigacoes-fiscais/types";
 import { Alert, AlertCategory } from "../modules/alertas/types";
-import { Invoice } from "../modules/notas-fiscais/types";
+import type { InvoiceDto } from "../services/invoicesApi";
 
 // -----------------------------------------------------------------------------
 // Obrigações por status — alimenta o gráfico de rosca (donut)
@@ -22,7 +22,7 @@ export interface ObligationStatusSlice {
   color: string;
 }
 
-export function obligationsByStatus(obrigacoes: TaxObligation[]): ObligationStatusSlice[] {
+export function obligationsByStatus(obrigacoes: Pick<TaxObligation, "status">[]): ObligationStatusSlice[] {
   const counts = { "Em Dia": 0, "Próxima do Vencimento": 0, "Vencida": 0, "Não Aplicável": 0 };
   for (const o of obrigacoes) counts[o.status] += 1;
 
@@ -51,7 +51,7 @@ const CATEGORY_LABELS: Record<AlertCategory, string> = {
   "Sistema": "Sistema",
 };
 
-export function alertsByCategory(alerts: Alert[]): AlertCategoryBar[] {
+export function alertsByCategory(alerts: Pick<Alert, "category">[]): AlertCategoryBar[] {
   const counts = new Map<AlertCategory, number>();
   for (const a of alerts) counts.set(a.category, (counts.get(a.category) ?? 0) + 1);
 
@@ -80,7 +80,10 @@ export interface RevenueMonth {
 
 const MONTH_LABELS = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
 
-export function monthlyRevenueTrend(invoices: Invoice[], referenceDate: Date = new Date()): RevenueMonth[] {
+export function monthlyRevenueTrend(
+  invoices: Pick<InvoiceDto, "status" | "dataEmissao" | "valorTotal">[],
+  referenceDate: Date = new Date(),
+): RevenueMonth[] {
   const months: RevenueMonth[] = [];
 
   for (let offset = 5; offset >= 0; offset--) {

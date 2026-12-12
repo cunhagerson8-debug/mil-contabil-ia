@@ -10,6 +10,24 @@ export interface CertificateCreateInput {
 }
 
 export const certificateRepository = {
+  async listByCompany(client: PoolClient, companyId: string) {
+    const { rows } = await client.query(
+      `SELECT id, titular, cnpj, valid_from::text AS "validFrom", valid_until::text AS "validUntil",
+              created_at AS "createdAt",
+              CASE
+                WHEN revoked_at IS NOT NULL THEN 'Revogado'
+                WHEN CURRENT_DATE < valid_from THEN 'Ainda não vigente'
+                WHEN CURRENT_DATE > valid_until THEN 'Vencido'
+                WHEN valid_until <= CURRENT_DATE + 30 THEN 'Próximo do vencimento'
+                ELSE 'Válido'
+              END AS status
+       FROM digital_certificates WHERE company_id = $1
+       ORDER BY created_at DESC, id DESC`,
+      [companyId],
+    );
+    return rows;
+  },
+
   async create(client: PoolClient, data: CertificateCreateInput) {
     const result = await client.query(
       `

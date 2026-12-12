@@ -2,7 +2,7 @@
 // Repository: Assinaturas / Cobrança
 // ============================================================
 
-import { PoolClient } from "pg";
+import type { PoolClient } from "pg";
 
 export interface SubscriptionRow {
   id: string;
@@ -43,14 +43,17 @@ export interface SubscriptionUpdateRow {
 
 export const subscriptionRepository = {
   async findAll(
-    client: PoolClient
+    client: PoolClient,
+    firmId?: string
   ): Promise<SubscriptionRow[]> {
     const result = await client.query<SubscriptionRow>(
       `
         SELECT *
         FROM subscriptions
+        ${firmId === undefined ? "" : "WHERE firm_id = $1"}
         ORDER BY created_at DESC
-      `
+      `,
+      firmId === undefined ? [] : [firmId]
     );
 
     return result.rows;
@@ -58,16 +61,18 @@ export const subscriptionRepository = {
 
   async findById(
     client: PoolClient,
-    subscriptionId: string
+    subscriptionId: string,
+    firmId?: string
   ): Promise<SubscriptionRow | null> {
     const result = await client.query<SubscriptionRow>(
       `
         SELECT *
         FROM subscriptions
         WHERE id = $1
+        ${firmId === undefined ? "" : "AND firm_id = $2"}
         LIMIT 1
       `,
-      [subscriptionId]
+      firmId === undefined ? [subscriptionId] : [subscriptionId, firmId]
     );
 
     return result.rows[0] ?? null;
@@ -90,6 +95,59 @@ export const subscriptionRepository = {
     );
 
     return result.rows[0] ?? null;
+  },
+
+  async findFirmForCreation(client: PoolClient, firmId: string): Promise<boolean> {
+    const { rows } = await client.query(
+      "SELECT id FROM firms WHERE id = $1 AND deleted_at IS NULL FOR SHARE",
+      [firmId]
+    );
+    return rows.length > 0;
+  },
+
+  async planExists(client: PoolClient, planId: string): Promise<boolean> {
+    const { rows } = await client.query("SELECT id FROM plans WHERE id = $1 FOR KEY SHARE", [planId]);
+    return rows.length > 0;
+  },
+
+  async findForUpdate(client: PoolClient, id: string): Promise<SubscriptionRow | null> {
+    const { rows } = await client.query<SubscriptionRow>(
+      "SELECT * FROM subscriptions WHERE id = $1 FOR UPDATE",
+      [id]
+    );
+    return rows[0] ?? null;
+  },
+
+  async recordAdminAudit(
+    client: PoolClient,
+    actorId: string,
+    subscription: SubscriptionRow,
+    operation: "create" | "update" | "cancel"
+  ): Promise<void> {
+    // The trigger records row changes. This entry attributes the administrative action.
+    await client.query(
+      `INSERT INTO audit_logs (firm_id, actor_user_id, action, entity_table, entity_id, metadata)
+       VALUES ($1, $2, $3, 'subscriptions', $4, $5::jsonb)`,
+      [
+        subscription.firm_id,
+        actorId,
+        operation === "create" ? "insert" : "update",
+        subscription.id,
+        JSON.stringify({ source: "subscription_admin", operation }),
+      ]
+    );
+  },
+
+  async findInvoicesByFirm(client: PoolClient, firmId: string, invoiceId?: string) {
+    const { rows } = await client.query(
+      `SELECT id, subscription_id, numero, status, amount_due, amount_paid, currency,
+              period_start, period_end, due_date, paid_at
+       FROM platform_invoices
+       WHERE firm_id = $1 ${invoiceId === undefined ? "" : "AND id = $2"}
+       ORDER BY due_date DESC, id`,
+      invoiceId === undefined ? [firmId] : [firmId, invoiceId]
+    );
+    return rows;
   },
 
   async create(

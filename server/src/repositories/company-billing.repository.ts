@@ -14,14 +14,17 @@ export interface CompanySubscriptionRow {
   external_customer_id: string | null;
   checkout_idempotency_key: string;
   checkout_url: string | null;
+  checkout_dispatched_at?: string | null;
   provider_status: string | null;
   last_payment_id: string | null;
   last_payment_status: string | null;
+  last_payment_cycle_at?: string | null;
   delinquent_since: string | null;
   trial_started_at: string | null;
   trial_ends_at: string | null;
   current_period_start: string | null;
   current_period_end: string | null;
+  previous_paid_period?: string | null;
   pending_plan_code: string | null;
   pending_employee_count: number | null;
   pending_amount_cents: number | null;
@@ -63,6 +66,7 @@ export interface CompanySubscriptionCreate {
   amountCents: number;
   trialStartedAt?: Date;
   trialEndsAt?: Date;
+  providerStatus?: "checkout_creating";
 }
 
 export interface HistoryEntry {
@@ -90,6 +94,21 @@ export interface DueTransitionRow extends CompanySubscriptionRow {
 const SUBSCRIPTION_CURRENT_STATUSES = "'pending', 'trialing', 'active', 'past_due', 'paused'";
 
 export const companyBillingRepository = {
+  async lockCompanyCheckout(client: PoolClient, companyId: string, firmId: string): Promise<void> {
+    await client.query(
+      `SELECT id FROM companies WHERE id = $1 AND firm_id = $2 AND deleted_at IS NULL FOR NO KEY UPDATE`,
+      [companyId, firmId],
+    );
+  },
+
+  async markCheckoutDispatched(client: PoolClient, id: string, firmId: string): Promise<void> {
+    await client.query(
+      `UPDATE company_subscriptions SET checkout_dispatched_at = now(), provider_status = 'checkout_creating'
+       WHERE id = $1 AND firm_id = $2 AND checkout_dispatched_at IS NULL`,
+      [id, firmId],
+    );
+  },
+
   async findByCompany(
     client: PoolClient,
     firmId: string,
@@ -99,11 +118,19 @@ export const companyBillingRepository = {
       `SELECT *
        FROM company_subscriptions
        WHERE firm_id = $1 AND company_id = $2
-       ORDER BY created_at DESC
+       ORDER BY created_at DESC, id DESC
        LIMIT 1`,
       [firmId, companyId],
     );
     return rows[0] ?? null;
+  },
+
+  async operationsRestricted(client: PoolClient, companyId: string): Promise<boolean> {
+    const { rows } = await client.query<{ restricted: boolean }>(
+      "SELECT app_private.company_operations_restricted($1) AS restricted",
+      [companyId],
+    );
+    return rows[0].restricted;
   },
 
   async findByIdForFirm(
@@ -177,6 +204,7 @@ export const companyBillingRepository = {
       `UPDATE company_subscriptions
        SET employee_count = $4,
            amount_cents = $5,
+           provider_status = CASE WHEN status = 'pending' THEN 'checkout_creating' ELSE provider_status END,
            updated_at = now()
        WHERE id = $1
          AND firm_id = $2
@@ -196,17 +224,17 @@ export const companyBillingRepository = {
     firmId: string,
     companyId: string,
     externalPreapprovalId: string,
-    checkoutUrl: string,
+    checkoutUrl: string | null,
   ): Promise<CompanySubscriptionRow | null> {
     const { rows } = await client.query<CompanySubscriptionRow>(
       `UPDATE company_subscriptions
        SET external_preapproval_id = COALESCE(external_preapproval_id, $4),
            checkout_url = COALESCE(checkout_url, $5),
+           provider_status = CASE WHEN provider_status = 'checkout_creating' THEN 'pending' ELSE provider_status END,
            updated_at = now()
        WHERE id = $1
          AND firm_id = $2
          AND company_id = $3
-         AND status IN ('pending', 'trialing')
          AND (
            external_preapproval_id IS NULL
            OR external_preapproval_id = $4
@@ -231,7 +259,6 @@ export const companyBillingRepository = {
     values: {
       providerStatus: string;
       localStatus: string;
-      nextPaymentAt: Date | null;
     },
   ): Promise<CompanySubscriptionRow | null> {
     const { rows } = await client.query<CompanySubscriptionRow>(
@@ -242,20 +269,18 @@ export const companyBillingRepository = {
             WHEN status = 'expired' AND trial_started_at IS NULL THEN status
              ELSE $3
            END,
-           current_period_end = COALESCE($4, current_period_end),
            cancelled_at = CASE
             WHEN $3 = 'cancelled'
                THEN COALESCE(cancelled_at, now())
              ELSE cancelled_at
            END,
            updated_at = now()
-       WHERE id = $1 AND firm_id = $5 AND company_id = $6
+       WHERE id = $1 AND firm_id = $4 AND company_id = $5
        RETURNING *`,
       [
         subscriptionId,
         values.providerStatus,
         values.localStatus,
-        values.nextPaymentAt,
         firmId,
         companyId,
       ],
@@ -271,19 +296,19 @@ export const companyBillingRepository = {
       companyId: string;
       paymentId: string;
       paymentStatus: string;
-      amountCents: number;
       appliedPlanCode: string | null;
       appliedEmployeeCount: number | null;
       appliedAmountCents: number | null;
       clearPendingPlan: boolean;
-      approvedAt: Date | null;
       nextPaymentAt: Date | null;
+      cycleAt: Date;
     },
   ): Promise<CompanySubscriptionRow | null> {
     const { rows } = await client.query<CompanySubscriptionRow>(
       `UPDATE company_subscriptions
        SET last_payment_id = $2,
            last_payment_status = $3,
+           last_payment_cycle_at = $11,
            status = CASE
              WHEN status = 'cancelled' THEN status
              WHEN status = 'expired' AND trial_started_at IS NULL THEN status
@@ -292,18 +317,35 @@ export const companyBillingRepository = {
                THEN 'past_due'
              ELSE status
            END,
+           previous_paid_period = CASE
+             WHEN $3 = 'approved'
+                  AND status <> 'cancelled'
+                  AND (status <> 'expired' OR trial_started_at IS NOT NULL)
+               THEN CASE
+                 WHEN $11 = current_period_start THEN previous_paid_period
+                 WHEN status = 'active'
+                      AND last_payment_status = 'approved'
+                      AND last_payment_id IS NOT NULL
+                      AND current_period_start < current_period_end
+                      AND current_period_end > statement_timestamp()
+                      AND $11 > statement_timestamp()
+                   THEN tstzrange(current_period_start, current_period_end, '[)')
+                 ELSE NULL
+               END
+             ELSE previous_paid_period
+           END,
            current_period_start = CASE
              WHEN $3 = 'approved'
                   AND status <> 'cancelled'
                   AND (status <> 'expired' OR trial_started_at IS NOT NULL)
-               THEN COALESCE($8, current_period_start)
+               THEN $11
              ELSE current_period_start
            END,
            current_period_end = CASE
              WHEN $3 = 'approved'
                   AND status <> 'cancelled'
                   AND (status <> 'expired' OR trial_started_at IS NOT NULL)
-               THEN COALESCE($9, current_period_end)
+               THEN COALESCE($8, current_period_end)
              ELSE current_period_end
            END,
            plan_code = CASE
@@ -357,7 +399,7 @@ export const companyBillingRepository = {
              ELSE delinquent_since
            END,
            updated_at = now()
-       WHERE id = $1 AND firm_id = $10 AND company_id = $11
+       WHERE id = $1 AND firm_id = $9 AND company_id = $10
        RETURNING *`,
       [
         values.subscriptionId,
@@ -367,10 +409,10 @@ export const companyBillingRepository = {
         values.appliedEmployeeCount,
         values.appliedAmountCents,
         values.clearPendingPlan,
-        values.approvedAt,
         values.nextPaymentAt,
         values.firmId,
         values.companyId,
+        values.cycleAt,
       ],
     );
     return rows[0] ?? null;
@@ -425,15 +467,16 @@ export const companyBillingRepository = {
          WHERE s.firm_id = $1
            AND s.company_id = $2
            AND s.status IN ('cancelled', 'expired')
-           AND s.external_preapproval_id IS NOT NULL
-           AND COALESCE(s.provider_status, '') NOT IN ('cancelled', 'canceled')
-           AND NOT EXISTS (
+           AND ((s.external_preapproval_id IS NULL AND s.checkout_dispatched_at IS NOT NULL)
+             OR (s.external_preapproval_id IS NOT NULL
+             AND COALESCE(s.provider_status, '') NOT IN ('cancelled', 'canceled')
+             AND NOT EXISTS (
              SELECT 1
              FROM company_billing_jobs j
              WHERE j.subscription_id = s.id
                AND j.job_type = 'cancel_provider_subscription'
                AND j.status = 'completed'
-           )
+           )))
        ) AS unresolved`,
       [firmId, companyId],
     );
@@ -474,11 +517,11 @@ export const companyBillingRepository = {
     const { rows } = await client.query<CompanySubscriptionRow>(
       `INSERT INTO company_subscriptions (
          firm_id, company_id, plan_code, status, employee_count, amount_cents,
-         trial_started_at, trial_ends_at, current_period_start, current_period_end
+         trial_started_at, trial_ends_at, current_period_start, current_period_end, provider_status
        )
        VALUES (
          $1, $2, $3, $4, $5, $6, $7, $8,
-         $7, $8
+         $7, $8, $9
        )
        RETURNING *`,
       [
@@ -490,6 +533,7 @@ export const companyBillingRepository = {
         data.amountCents,
         data.trialStartedAt ?? null,
         data.trialEndsAt ?? null,
+        data.providerStatus ?? null,
       ],
     );
     return rows[0];

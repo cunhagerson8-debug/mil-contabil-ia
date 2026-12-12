@@ -19,6 +19,16 @@ const createCertificateSchema = z.object({
 );
 
 export const certificateController = {
+  async listByCompany(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const companyId = z.string().uuid().parse(req.params.companyId);
+      const certificates = await certificateService.listByCompany(req.tenantContext!, companyId);
+      res.json({ certificates });
+    } catch (err) {
+      next(err);
+    }
+  },
+
   async create(
     req: Request,
     res: Response,

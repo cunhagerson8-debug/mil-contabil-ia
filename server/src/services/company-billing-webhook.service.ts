@@ -158,24 +158,15 @@ export async function processCompanyBillingWebhook(
   gateway = getMercadoPagoClient(),
 ): Promise<void> {
   const notification = await resolveMercadoPagoNotification(job, gateway, {
-    findById: (id) => withPlatformContext((client) =>
-      companyBillingRepository.findByIdGlobal(client, id)),
     findByExternalPreapproval: (id) => withPlatformContext((client) =>
       companyBillingRepository.findByExternalPreapproval(client, id)),
+    findInvoiceIdByPayment: (id) => withPlatformContext(async (client) =>
+      (await companyBillingPaymentRepository.findProviderPayment(client, id))?.provider_invoice_id ?? null),
   });
-
-  const attached = await withPlatformContext((client) =>
-    companyBillingJobsRepository.attachSubscription(
-      client,
-      job.id,
-      notification.subscription,
-    ));
-  if (!attached) {
-    throw new ConflictError("A notificação já está vinculada a outra assinatura.");
-  }
 
   if (notification.kind === "subscription") {
     await withPlatformContext(async (client) => {
+      if (!await companyBillingJobsRepository.attachSubscription(client, job, notification.subscription)) return;
       const current = await companyBillingRepository.findForUpdate(
         client,
         notification.subscription.id,
@@ -218,7 +209,6 @@ export async function processCompanyBillingWebhook(
             current,
             notification.providerSubscription.status ?? "unknown",
           ),
-          nextPaymentAt: notification.nextPaymentAt,
         },
       );
       if (!updated) throw new ConflictError("Não foi possível atualizar a assinatura.");
@@ -262,165 +252,115 @@ export async function processCompanyBillingWebhook(
     return;
   }
 
-  const paymentId = providerPaymentIdSchema.parse(String(notification.payment.id));
-  const paymentStatus = notification.payment.status ?? "unknown";
+  const { payment, amountCents, approvedAt, invoiceId, cycleAt, providerUpdatedAt } = notification;
+  const paymentId = providerPaymentIdSchema.parse(String(payment.id));
+  const paymentStatus = payment.status!;
   await withPlatformContext(async (client) => {
+    if (!await companyBillingJobsRepository.attachSubscription(client, job, notification.subscription)) return;
     const current = await companyBillingRepository.findForUpdate(
-      client,
-      notification.subscription.id,
-      notification.subscription.firm_id,
+      client, notification.subscription.id, notification.subscription.firm_id,
     );
-    if (!current || current.company_id !== notification.subscription.company_id) {
-      throw new ConflictError("A associação tenant da assinatura foi alterada.");
+    if (!current || current.company_id !== notification.subscription.company_id
+      || current.external_preapproval_id !== notification.subscription.external_preapproval_id) {
+      throw new ConflictError("A associação da assinatura com o pagamento foi alterada.");
     }
 
+    const previous = await companyBillingPaymentRepository.findProviderPayment(client, paymentId);
+    if (previous && (previous.subscription_id !== current.id || previous.firm_id !== current.firm_id
+      || previous.company_id !== current.company_id
+      || (previous.provider_invoice_id && previous.provider_invoice_id !== invoiceId)
+      || (previous.cycle_at && previous.cycle_at.getTime() !== cycleAt.getTime()))) {
+      throw new ConflictError("O pagamento já está vinculado a outra assinatura ou ciclo.");
+    }
+    const previousVersion = previous?.provider_updated_at?.getTime();
+    const incomingVersion = providerUpdatedAt.getTime();
+    const stale = previousVersion !== undefined && (
+      previousVersion > incomingVersion
+      || (previousVersion === incomingVersion && previous?.payment_status !== paymentStatus)
+    );
+    const application = stale ? { reason: "stale_provider_snapshot" } as const
+      : getPaymentApplication(current, notification);
+    const metadata = {
+      invoiceId,
+      cycleAt: cycleAt.toISOString(),
+      providerUpdatedAt: providerUpdatedAt.toISOString(),
+      statusDetail: payment.status_detail ?? null,
+      reconciliation: application.reason,
+    };
     const eventId = mercadoPagoBillingEventId(
-      job.notification_topic ?? "payment",
-      job.provider_resource_id ?? "",
-      job.provider_event_id,
-      job.idempotency_key,
-    );
-    const paymentAlreadyApproved = paymentStatus === "approved"
-      && await companyBillingPaymentRepository.hasApprovedPaymentEvent(
-        client,
-        {
-          firmId: current.firm_id,
-          companyId: current.company_id,
-          subscriptionId: current.id,
-          providerPaymentId: paymentId,
-        },
-      );
-    const application = getPaymentApplication(
-      current,
-      notification.payment,
-      notification.amountCents,
-      paymentAlreadyApproved,
-    );
+      job.notification_topic ?? "payment", job.provider_resource_id ?? "",
+      job.provider_event_id, job.idempotency_key,
+    ) + `:${paymentId}:${incomingVersion}:${paymentStatus}`;
+    const recorded = await companyBillingPaymentRepository.recordBillingEvent(client, {
+      firmId: current.firm_id,
+      companyId: current.company_id,
+      subscriptionId: current.id,
+      eventId,
+      requestId: job.provider_request_id ?? eventId,
+      topic: job.notification_topic ?? "payment",
+      providerPaymentId: paymentId,
+      paymentStatus,
+      amountCents,
+      metadata,
+    });
+    if (!recorded && application.reason !== "applied") return;
 
-    const recorded = await companyBillingPaymentRepository.recordBillingEvent(
-      client,
-      {
-        firmId: current.firm_id,
-        companyId: current.company_id,
-        subscriptionId: current.id,
-        eventId,
-        requestId: job.provider_request_id ?? eventId,
-        topic: job.notification_topic ?? "payment",
-        providerPaymentId: paymentId,
-        paymentStatus,
-        amountCents: notification.amountCents,
-        metadata: {
-          statusDetail: notification.payment.status_detail ?? null,
-          operationType: notification.payment.operation_type ?? null,
-        },
-      },
-    );
-    if (!recorded) return;
-
-    const paymentStored = await companyBillingPaymentRepository.upsertPayment(
-      client,
-      {
+    const sameSnapshot = previousVersion === incomingVersion && previous?.payment_status === paymentStatus;
+    if (!stale && !sameSnapshot) {
+      const stored = await companyBillingPaymentRepository.upsertPayment(client, {
         firmId: current.firm_id,
         companyId: current.company_id,
         subscriptionId: current.id,
         providerPaymentId: paymentId,
         status: paymentStatus,
-        amountCents: notification.amountCents,
-        currency: notification.payment.currency_id ?? "BRL",
-        paidAt: notification.approvedAt,
-        metadata: {
-          statusDetail: notification.payment.status_detail ?? null,
-          operationType: notification.payment.operation_type ?? null,
-        },
-      },
-    );
-    if (!paymentStored) {
-      throw new ConflictError("O pagamento já está vinculado a outra assinatura.");
+        amountCents,
+        currency: payment.currency_id ?? "BRL",
+        paidAt: approvedAt,
+        invoiceId,
+        cycleAt,
+        providerUpdatedAt,
+        metadata,
+      });
+      if (!stored) throw new ConflictError("Não foi possível atualizar o pagamento conciliado.");
     }
 
-    if (application.duplicateApproval) {
-      await companyBillingRepository.recordAudit(
-        client,
-        current.firm_id,
-        null,
-        current.id,
-        "update",
-        "mercadopago_duplicate_approved_payment_notification",
-        { eventId, paymentId },
-      );
-      return;
-    }
-
-    const updated = await companyBillingRepository.applyVerifiedPayment(
-      client,
-      {
+    let updated = current;
+    if (application.reason === "applied") {
+      const result = await companyBillingRepository.applyVerifiedPayment(client, {
         subscriptionId: current.id,
         firmId: current.firm_id,
         companyId: current.company_id,
         paymentId,
         paymentStatus,
-        amountCents: notification.amountCents,
         appliedPlanCode: application.appliedPlanCode,
         appliedEmployeeCount: application.appliedEmployeeCount,
         appliedAmountCents: application.appliedAmountCents,
         clearPendingPlan: application.clearPendingPlan,
-        approvedAt: notification.approvedAt,
-        nextPaymentAt: notification.nextPaymentAt,
-      },
-    );
-    if (!updated) throw new ConflictError("Não foi possível aplicar o pagamento confirmado.");
+        nextPaymentAt: application.nextPaymentAt,
+        cycleAt,
+      });
+      if (!result) throw new ConflictError("Não foi possível aplicar o pagamento conciliado.");
+      updated = result;
+    }
 
-    const newPaymentState = current.last_payment_id !== paymentId
-      || current.last_payment_status !== paymentStatus;
-    if (newPaymentState && paymentStatus === "approved") {
-      await companyBillingRepository.addHistory(client, historyEntry(
-        current,
-        "payment_approved",
-        {
-          previousStatus: current.status,
-          newStatus: updated.status,
-          planCode: updated.plan_code,
-          employeeCount: updated.employee_count,
-          amountCents: updated.amount_cents,
-          effectiveAt: notification.approvedAt,
-          metadata: { paymentId, providerStatus: paymentStatus },
-        },
-      ));
-    } else if (
-      newPaymentState
-      && ["rejected", "cancelled", "refunded", "charged_back"].includes(paymentStatus)
-    ) {
-      await companyBillingRepository.addHistory(client, historyEntry(
-        current,
-        "payment_failed",
-        {
-          previousStatus: current.status,
-          newStatus: updated.status,
-          effectiveAt: new Date(),
-          metadata: {
-            paymentId,
-            providerStatus: paymentStatus,
-            statusDetail: notification.payment.status_detail ?? null,
-          },
-        },
-      ));
+    const eventType = paymentStatus === "approved" ? "payment_approved"
+      : ["rejected", "cancelled", "refunded", "charged_back"].includes(paymentStatus) ? "payment_failed"
+      : null;
+    if (!stale && eventType && (previous?.payment_status !== paymentStatus || application.reason === "applied")) {
+      await companyBillingRepository.addHistory(client, historyEntry(current, eventType, {
+        previousStatus: current.status,
+        newStatus: updated.status,
+        planCode: updated.plan_code,
+        employeeCount: updated.employee_count,
+        amountCents,
+        effectiveAt: approvedAt ?? providerUpdatedAt,
+        metadata: { paymentId, providerStatus: paymentStatus, ...metadata },
+      }));
     }
 
     await companyBillingRepository.recordAudit(
-      client,
-      updated.firm_id,
-      null,
-      updated.id,
-      "update",
-      "mercadopago_payment_notification",
-      {
-        eventId,
-        paymentId,
-        paymentStatus,
-        amountCents: notification.amountCents,
-        previousStatus: current.status,
-        newStatus: updated.status,
-      },
+      client, updated.firm_id, null, updated.id, "update", "mercadopago_payment_notification",
+      { eventId, paymentId, paymentStatus, amountCents, previousStatus: current.status, newStatus: updated.status, ...metadata },
     );
   });
 }

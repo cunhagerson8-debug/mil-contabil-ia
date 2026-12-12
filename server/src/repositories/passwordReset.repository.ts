@@ -1,4 +1,3 @@
-import type { PoolClient } from "pg";
 import { withPlatformContext } from "../db/withTenantContext.js";
 
 export interface PasswordResetRequestRow {
@@ -80,10 +79,11 @@ export const passwordResetRepository = {
            AND deleted_at IS NULL
            AND auth_provider = 'password'
            AND password_hash IS NOT NULL
-         LIMIT 1`,
+         LIMIT 2`,
         [email],
       );
-      return result.rows[0] ?? null;
+      // A recuperação pública não recebe o escritório. Só emita para uma conta inequívoca.
+      return result.rows.length === 1 ? result.rows[0] : null;
     });
   },
 

@@ -188,6 +188,6 @@ export const passwordResetService = createPasswordResetService({
   hashToken: (token) => createHash("sha256").update(token).digest("hex"),
   hashPassword: (password) => bcrypt.hash(password, 10),
   now: () => Date.now(),
-  workerEnabled: !env.disableBackgroundJobs,
+  workerEnabled: env.passwordResetJobEnabled,
   log: (message, metadata) => console.error(message, metadata),
 });
