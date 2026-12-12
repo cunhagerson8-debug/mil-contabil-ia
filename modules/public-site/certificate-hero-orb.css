@@ -1,0 +1,76 @@
+.certificate-hero-orb {
+  position: absolute;
+  z-index: 11;
+  left: 53%;
+  top: 51%;
+  width: max(44px, 8.5%);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  container-type: inline-size;
+}
+
+.certificate-hero-orb__connection {
+  position: absolute;
+  left: 82%;
+  top: 30%;
+  width: 51%;
+  height: max(1px, .15vw);
+  border-radius: 50%;
+  background: #a1f6ff;
+  box-shadow: 0 0 5px #00c7ff, 0 0 10px #168aff;
+  transform: rotate(-19deg);
+  transform-origin: left;
+  pointer-events: none;
+}
+
+.certificate-hero-orb__link {
+  position: relative;
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4cqw;
+  border: clamp(1px, .16vw, 3px) solid #74efff;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at 28% 12%, #14598c, #041632 60%, #03102a);
+  box-shadow: inset 0 0 10px #1478d7, 0 0 5px #0be6ff, 0 0 13px #087fff;
+  color: #fff;
+  text-align: center;
+  font-size: 13cqw;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  transition: box-shadow 160ms ease, border-color 160ms ease;
+}
+
+.certificate-hero-orb__link svg {
+  width: 36cqw;
+  height: 36cqw;
+  color: #88edff;
+  filter: drop-shadow(0 0 3px #0498ff);
+}
+
+.certificate-hero-orb__link:hover,
+.certificate-hero-orb__link:focus-visible {
+  border-color: #e9fdff;
+  box-shadow: inset 0 0 14px #259bee, 0 0 9px #58f0ff, 0 0 20px #168aff;
+}
+
+.certificate-hero-orb__link:focus-visible {
+  outline: 2px solid #ffde73;
+  outline-offset: 3px;
+}
+
+@media (max-width: 600px) {
+  .certificate-hero-orb {
+    left: 55%;
+    top: 52%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .certificate-hero-orb__link {
+    transition: none;
+  }
+}

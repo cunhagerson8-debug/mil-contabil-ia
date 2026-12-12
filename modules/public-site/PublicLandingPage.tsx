@@ -8,6 +8,7 @@ import {
   Bot,
   Building2,
   CheckCircle2,
+  FileBadge,
   FileText,
   Handshake,
   LockKeyhole,
@@ -26,6 +27,7 @@ import {
 import { MILA_MAX_MESSAGE_LENGTH, sendMilaMessage as requestMilaResponse, type MilaCertificateProduct } from "../../services/publicMilaApi";
 import { leadSiteOrigin, submitPublicCommercialLead } from "../../services/publicCommercialLeadApi";
 import MilaLeadCapture from "./MilaLeadCapture";
+import "./certificate-hero-orb.css";
 import CertificateSales, { CertificateHighlight, CertificateOrderForm, certificateSalesPath, formatCertificatePrice, loadCertificateCatalog, type CertificateCatalog, type CertificateContactIntent, type CertificateOrigin, type CertificateProduct } from "./CertificateSales";
 
 interface PublicLandingPageProps {
@@ -609,6 +611,13 @@ export default function PublicLandingPage({
   className="absolute left-[24%] top-[55%] z-10 h-[9%] w-[22%]"
 />
 
+    <div className="certificate-hero-orb">
+      <span className="certificate-hero-orb__connection" aria-hidden="true" />
+      <a href="https://milcontabilia.com.br/certificados" className="certificate-hero-orb__link">
+        <FileBadge aria-hidden="true" />
+        <span>CERTIFICADO<br />DIGITAL</span>
+      </a>
+    </div>
 
   </div>
 
