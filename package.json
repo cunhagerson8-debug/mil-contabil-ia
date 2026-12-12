@@ -8,6 +8,7 @@
     "build": "vite build",
     "build:railway": "npm ci --prefix server --include=dev && npm run build && npm run build --prefix server",
     "preview": "vite preview",
+    "start:railway:frontend": "node server/scripts/serve-frontend.mjs",
     "server:dev": "cd server && npm run dev",
     "server:build": "cd server && npm run build",
     "server:migrate": "cd server && npm run migrate",

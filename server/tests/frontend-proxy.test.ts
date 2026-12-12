@@ -23,6 +23,11 @@ test("proxy preserva autenticação, webhook, status da API e healthcheck", { ti
       }));
       return;
     }
+    if (req.url === "/api/public/certificate-sales/catalog") {
+      res.statusCode = 404;
+      res.end(JSON.stringify({ error: `Rota não encontrada: ${req.method} ${req.url}` }));
+      return;
+    }
     res.statusCode = req.url === "/api/auth/me" ? 401 : 404;
     res.end(JSON.stringify({ authorization: req.headers.authorization }));
   }).listen(0, "127.0.0.1");
@@ -68,4 +73,10 @@ test("proxy preserva autenticação, webhook, status da API e healthcheck", { ti
   const missing = await fetch(origin + "/api/ausente", { headers: { Accept: "text/html" } });
   assert.equal(missing.status, 404);
   assert.match(missing.headers.get("content-type") ?? "", /application\/json/);
+
+  const legacyCatalog = await fetch(origin + "/api/public/certificate-sales/catalog");
+  assert.equal(legacyCatalog.status, 404);
+  assert.deepEqual(await legacyCatalog.json(), {
+    error: "Rota não encontrada: GET /api/public/certificate-sales/catalog",
+  });
 });

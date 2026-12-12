@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { createInterface } from "node:readline";
 import { test } from "node:test";
 import type { PoolClient } from "pg";
 
-test("commercial routes expose the catalog and orders with production sandbox protections", async t => {
+test("commercial routes through the frontend proxy preserve catalog, orders and sandbox protections", { timeout: 15000 }, async t => {
   process.env.DATABASE_URL = "postgres://mil_app@127.0.0.1:1/postgres";
   process.env.ADMIN_DATABASE_URL = "postgres://mil_platform_login@127.0.0.1:1/postgres";
   process.env.JWT_SECRET = "fixture-unused";
@@ -56,7 +58,22 @@ test("commercial routes expose the catalog and orders with production sandbox pr
   await once(server, "listening");
   const address = server.address();
   assert.ok(address && typeof address !== "string");
-  const base = `http://127.0.0.1:${address.port}`;
+  const frontend = spawn(process.execPath, ["scripts/serve-frontend.mjs"], {
+    env: { ...process.env, API_PROXY_TARGET: `http://127.0.0.1:${address.port}`, PORT: "0" },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const lines = createInterface({ input: frontend.stdout });
+  t.after(() => {
+    lines.close();
+    frontend.kill();
+  });
+  const [ready] = await Promise.race([
+    once(lines, "line"),
+    once(frontend, "exit").then(([code]) => { throw new Error(`Frontend exited with code ${code}`); }),
+  ]);
+  const port = Number(String(ready).match(/\d+$/)?.[0]);
+  assert.ok(port);
+  const base = `http://127.0.0.1:${port}`;
 
   const sales = base + "/api/public/certificate-sales";
   const admin = base + "/api/admin/certificate-sales";
