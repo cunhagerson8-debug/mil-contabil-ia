@@ -63,4 +63,4 @@ app.get(["/", "/certificados"], (req, res) => {
   else res.sendStatus(404);
 });
 app.use((_req, res) => res.sendStatus(404));
-const server = app.listen(port, "0.0.0.0", () => console.log("Frontend MIL ouvindo na porta", server.address().port));
+const server = app.listen(port, port === 0 ? "127.0.0.1" : "0.0.0.0", () => console.log("Frontend MIL ouvindo na porta", server.address().port));

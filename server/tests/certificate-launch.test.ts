@@ -4,6 +4,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
+import { stripVTControlCharacters } from "node:util";
 import type { PoolClient } from "pg";
 
 test("commercial routes through the frontend proxy preserve catalog, orders and sandbox protections", { timeout: 30000 }, async t => {
@@ -68,12 +69,18 @@ test("commercial routes through the frontend proxy preserve catalog, orders and 
     lines.close();
     frontend.kill();
   });
-  const [ready] = await Promise.race([
-    once(lines, "line"),
+  async function readFrontendPort() {
+    for await (const line of lines) {
+      const match = stripVTControlCharacters(line).trim().match(/^Frontend MIL ouvindo na porta\s+(\d+)$/);
+      if (match) return Number(match[1]);
+    }
+    throw new Error("Frontend closed stdout before reporting its port");
+  }
+  const port = await Promise.race([
+    readFrontendPort(),
     once(frontend, "exit").then(([code]) => { throw new Error(`Frontend exited with code ${code}`); }),
   ]);
-  const port = Number(String(ready).match(/\d+$/)?.[0]);
-  assert.ok(port);
+  assert.ok(Number.isInteger(port) && port >= 1 && port <= 65535);
   const base = `http://127.0.0.1:${port}`;
 
   const sales = base + "/api/public/certificate-sales";

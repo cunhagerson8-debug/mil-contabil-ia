@@ -62,6 +62,21 @@ export const userManagementController = {
     } catch (err) { next(err); }
   },
 
+  async pendingInvitations(req: Request, res: Response, next: NextFunction) {
+    try {
+      const users = await userManagementService.pendingInvitations(req.tenantContext!);
+      res.set("Cache-Control", "no-store").json({ users });
+    } catch (err) { next(err); }
+  },
+
+  async resendInvitation(req: Request, res: Response, next: NextFunction) {
+    try {
+      const id = z.string().uuid().parse(req.params.id);
+      z.object({}).strict().parse(req.body ?? {});
+      res.json(await userManagementService.resendInvitation(req.tenantContext!, id));
+    } catch (err) { next(err); }
+  },
+
   async invite(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const data = inviteSchema.parse(req.body);

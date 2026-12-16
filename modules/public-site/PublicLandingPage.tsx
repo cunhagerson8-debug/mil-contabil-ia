@@ -508,7 +508,7 @@ export default function PublicLandingPage({
               onClick={onRegister}
               className="rounded-full px-4 py-2 text-sm font-semibold text-slate-200 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
             >
-              Criar conta
+              Como começar
             </button>
             <button
               type="button"
@@ -558,7 +558,7 @@ export default function PublicLandingPage({
                   }}
                   className="rounded-full border border-white/20 px-4 py-3 text-sm font-semibold text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
                 >
-                  Criar conta
+                  Como começar
                 </button>
                 <button
                   type="button"

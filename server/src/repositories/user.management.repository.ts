@@ -132,6 +132,27 @@ export const userManagementRepository = {
     );
   },
 
+  // O ID identifica a versão do convite. O segredo de aceite nunca sai por esta consulta.
+  async pendingInvitations(client: PoolClient, firmId: string | null, roles: string[], invitationId?: string) {
+    const result = await client.query<{
+      id: string; invitationId: string; fullName: string; email: string; role: string;
+      firmId: string; firmName: string; status: "invited"; invitedAt: Date;
+    }>(`
+      SELECT u.id, i.id AS "invitationId", u.full_name AS "fullName", u.email, u.role,
+             u.firm_id AS "firmId", f.name AS "firmName", u.status, i.created_at AS "invitedAt"
+      FROM user_invitations i
+      JOIN users u ON u.id = i.user_id
+      JOIN firms f ON f.id = u.firm_id AND f.deleted_at IS NULL
+      WHERE i.used_at IS NULL AND i.revoked_at IS NULL
+        AND u.status = 'invited' AND u.deleted_at IS NULL AND u.password_hash IS NULL
+        AND u.role::text = ANY($1::text[]) AND ($2::uuid IS NULL OR u.firm_id = $2)
+        AND ($3::uuid IS NULL OR i.id = $3)
+      ORDER BY i.created_at DESC
+      ${invitationId ? "FOR UPDATE OF i, u" : ""}
+    `, [roles, firmId, invitationId ?? null]);
+    return result.rows;
+  },
+
   async revokePendingInvitations(client: PoolClient, userId: string): Promise<void> {
     await client.query(
       `UPDATE user_invitations

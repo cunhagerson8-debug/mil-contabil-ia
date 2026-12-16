@@ -8,6 +8,8 @@ usersRouter.use(requireAuth);
 usersRouter.use(requireRole("platform_admin", "firm_owner"));
 
 usersRouter.get("/", userManagementController.list);
+usersRouter.get("/invitations/pending", userManagementController.pendingInvitations);
+usersRouter.post("/invitations/:id/resend", userManagementController.resendInvitation);
 usersRouter.get("/:id", userManagementController.getById);
 usersRouter.post("/invite", userManagementController.invite);
 usersRouter.patch("/:id/status", userManagementController.updateStatus);

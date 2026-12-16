@@ -151,7 +151,7 @@ export default function LoginPage({ onBackToHome, onForgotPassword, onRegister, 
               onClick={onRegister}
               className="text-sm font-bold text-blue-600 hover:text-blue-800"
             >
-              Criar conta e iniciar cadastro do escritório
+              Como cadastrar meu escritório
             </button>
           </div>
 

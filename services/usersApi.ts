@@ -21,7 +21,23 @@ export interface ManagedUserDto {
   invitedBy?: string;
 }
 
+export type PendingInvitation = Pick<ManagedUserDto, "id" | "email" | "fullName" | "role" | "firmId" | "firmName" | "invitedAt"> & {
+  invitationId: string;
+  status: "invited";
+};
+
 export const usersApi = {
+  async pendingInvitations() {
+    const { users } = await apiRequest<{ users: PendingInvitation[] }>("/api/users/invitations/pending");
+    return users;
+  },
+
+  async resendInvitation(invitationId: string) {
+    return apiRequest<{ emailSent: boolean }>(`/api/users/invitations/${encodeURIComponent(invitationId)}/resend`, {
+      method: "POST",
+    });
+  },
+
   async list(filters?: { role?: string; status?: string; search?: string }) {
     const query: Record<string, string | undefined> = {};
     if (filters?.role) query.role = filters.role;
@@ -37,8 +53,7 @@ export const usersApi = {
   },
 
   async invite(data: { email: string; fullName: string; role: string; firmId?: string }) {
-    const res = await apiRequest<{ user: ManagedUserDto }>("/api/users/invite", { method: "POST", body: data });
-    return res.user;
+    return apiRequest<{ user: ManagedUserDto; emailSent: boolean }>("/api/users/invite", { method: "POST", body: data });
   },
 
   async updateStatus(id: string, status: string) {

@@ -21,7 +21,7 @@ import {
 } from "../src/services/company-billing-mercadopago.mapping.js";
 import {
   verifyMercadoPagoWebhookSignature,
-} from "../src/services/company-billing-mercadopago.client.js";
+} from "../src/services/mercadopago-webhook-signature.js";
 import {
   getPaymentApplication,
   providerStatusDecision,

@@ -4,10 +4,12 @@ import {
   MercadoPagoConfig,
   Payment,
   PreApproval,
-  WebhookSignatureValidator,
 } from "mercadopago";
 import { env } from "../config/env.js";
 import { ServiceUnavailableError } from "../utils/errors.js";
+import {
+  verifyMercadoPagoWebhookSignature as verifyWebhookSignature,
+} from "./mercadopago-webhook-signature.js";
 
 type ProviderPreapprovalRequest = Parameters<PreApproval["create"]>[0]["body"];
 type ProviderPreapprovalUpdate = Parameters<PreApproval["update"]>[0]["body"];
@@ -177,20 +179,9 @@ export function verifyMercadoPagoWebhookSignature(input: {
   secret?: string;
   now?: () => number;
 }): void {
-  if (!input.secret) {
-    throw new ServiceUnavailableError(
-      "A validação dos webhooks Mercado Pago não está configurada.",
-    );
-  }
-  WebhookSignatureValidator.validate({
-    xSignature: input.signature,
-    xRequestId: input.requestId,
-    dataId: input.dataId,
-    secret: input.secret,
-    toleranceSeconds: 300,
-    ...(input.now ? { now: input.now } : {}),
-  });
+  verifyWebhookSignature(input);
 }
+
 
 export function getMercadoPagoWebhookSecret(): string | undefined {
   return env.mercadoPagoWebhookSecret;

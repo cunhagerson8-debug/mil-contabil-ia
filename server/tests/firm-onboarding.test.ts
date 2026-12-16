@@ -10,6 +10,7 @@ process.env.ADMIN_DATABASE_URL = "postgres://admin-test:admin-test@localhost:543
 process.env.JWT_SECRET = "test-secret";
 process.env.RLS_CONTEXT_SECRET = "rls-context-test-secret-0123456789abcdef";
 process.env.GEMINI_API_KEY = "test-gemini";
+delete process.env.INVITE_APP_URL;
 process.env.RESEND_API_KEY = "re_test_key_not_real";
 
 const { adminPool } = await import("../src/db/pool.js");
@@ -158,7 +159,8 @@ test("onboarding: cria escritório trial + firm_owner invited + convite e envia 
 test("onboarding: token puro nunca é persistido e resposta não vaza token/hash/senha", async () => {
   const res = await firmOnboardingService.onboard(ADMIN, onboardFirmSchema.parse(input));
   const sent = JSON.parse(fetchBodies[0]) as { html: string };
-  const token = /invite=([A-Za-z0-9_-]{43})/.exec(sent.html)![1];
+  assert.ok(!sent.html.includes("?invite="));
+  const token = /https:\/\/milcontabilia\.com\.br\/#\/convite\?token=([A-Za-z0-9_-]{43})/.exec(sent.html)![1];
   assert.equal(invs[0].token_hash, sha(token));
   assert.ok(!allParams.includes(token));
   const json = JSON.stringify(res);

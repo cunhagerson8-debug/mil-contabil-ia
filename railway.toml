@@ -1,0 +1,2 @@
+[build]
+buildCommand = "npm run build:railway && npm ci --prefix server --omit=dev --no-audit --no-fund && test -s server/dist/server.js && test -s dist/index.html"

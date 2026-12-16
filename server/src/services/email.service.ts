@@ -14,9 +14,9 @@ function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-// O frontend (App.tsx / InviteAcceptPage) lê o query param `invite` na raiz.
+// O fragmento é consumido pelo frontend sem transmitir o segredo ao servidor HTTP.
 function buildInviteUrl(token: string): string {
-  return `${APP_BASE_URL}/?invite=${encodeURIComponent(token)}`;
+  return buildLink(env.inviteAppUrl ?? APP_BASE_URL, "/convite", token, "INVITE_APP_URL");
 }
 
 interface InviteEmailData {
@@ -77,14 +77,17 @@ function renderInviteEmail({ fullName, token, expiresAt }: InviteEmailData) {
 }
 
 function buildPasswordResetUrl(token: string): string {
-  const origin = env.passwordResetAppUrl ?? APP_BASE_URL;
-  if (!URL.canParse(origin)) throw new EmailDeliveryError("PASSWORD_RESET_APP_URL inválida.");
+  return buildLink(env.passwordResetAppUrl ?? APP_BASE_URL, "/redefinir-senha", token, "PASSWORD_RESET_APP_URL");
+}
+
+function buildLink(origin: string, route: string, token: string, setting: string): string {
+  if (!URL.canParse(origin)) throw new EmailDeliveryError(setting + " inválida.");
   const url = new URL("/", origin);
   const isLoopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   if (url.username || url.password || (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopback))) {
-    throw new EmailDeliveryError("PASSWORD_RESET_APP_URL inválida.");
+    throw new EmailDeliveryError(setting + " inválida.");
   }
-  url.hash = `/redefinir-senha?token=${encodeURIComponent(token)}`;
+  url.hash = `${route}?token=${encodeURIComponent(token)}`;
   return url.href;
 }
 
@@ -149,6 +152,7 @@ async function sendEmail(params: { to: string; subject: string; html: string; te
   try {
     response = await fetch(RESEND_ENDPOINT, {
       method: "POST",
+      redirect: "error",
       headers: {
         Authorization: `Bearer ${env.resendApiKey}`,
         "Content-Type": "application/json",

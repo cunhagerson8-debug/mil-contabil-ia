@@ -4,7 +4,8 @@ import {
   ChevronRight, Clock, Ban, CheckCircle2, MoreVertical, Building2, Loader2,
 } from "lucide-react";
 import { ManagedUser } from "./types";
-import { usersApi } from "../../services/usersApi";
+import { ApiError } from "../../services/apiClient";
+import { usersApi, type PendingInvitation } from "../../services/usersApi";
 import { companiesApi } from "../../services/companiesApi";
 import { firmsApi, type Firm } from "../../services/firmsApi";
 import { Company } from "../empresas/types";
@@ -63,6 +64,9 @@ function adaptUser(dto: any): ManagedUser {
 // Drawer de detalhe / edição
 // -----------------------------------------------------------------------------
 const UserDrawer = ({
+  pending,
+  onResend,
+  resending,
   managedUser,
   companies,
   onClose,
@@ -71,6 +75,9 @@ const UserDrawer = ({
   detailError,
   detailLoading,
 }: {
+  pending?: PendingInvitation;
+  onResend: (invitation: PendingInvitation) => void;
+  resending: boolean;
   managedUser: ManagedUser;
   companies: Company[];
   onClose: () => void;
@@ -153,6 +160,7 @@ const UserDrawer = ({
             <div>
               <h3 className="text-lg font-bold text-slate-900">{managedUser.fullName}</h3>
               <p className="text-sm text-slate-500">{managedUser.email}</p>
+              {pending?.firmName && <p className="text-sm text-slate-600">{pending.firmName}</p>}
             </div>
           </div>
           <button onClick={onClose} className="p-2 text-slate-400 hover:bg-slate-100 rounded-lg"><X size={18} /></button>
@@ -290,10 +298,14 @@ const UserDrawer = ({
                   <CheckCircle2 size={15} /> Reativar acesso
                 </button>
               )}
-              {managedUser.status === "invited" && (
-                <button className="w-full py-3 bg-blue-600 text-white rounded-xl font-bold text-sm hover:bg-blue-700 transition-colors flex items-center justify-center gap-2">
-                  <Mail size={15} /> Reenviar convite
-                </button>
+              {pending && (
+                <>
+                  <p className="text-sm text-slate-600">O reenvio invalida o link anterior.</p>
+                  <button type="button" disabled={resending} onClick={() => onResend(pending)}
+                    className="w-full py-3 bg-blue-600 text-white rounded-xl font-bold text-sm hover:bg-blue-700 disabled:opacity-50 flex items-center justify-center gap-2">
+                    <Mail size={15} /> {resending ? "Reenviando..." : "Reenviar convite"}
+                  </button>
+                </>
               )}
             </div>
           )}
@@ -313,7 +325,7 @@ const InviteUserModal = ({
 }: {
   onClose: () => void;
   isPlatformAdmin: boolean;
-  onInvited: () => void;
+  onInvited: (emailSent: boolean) => void;
 }) => {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -356,16 +368,18 @@ const InviteUserModal = ({
     setError(null);
     setSubmitting(true);
     try {
-      await usersApi.invite({
+      const result = await usersApi.invite({
         fullName: fullName.trim(),
         email: email.trim(),
         role,
         ...(isPlatformAdmin ? { firmId } : {}),
       });
-      onInvited();
+      onInvited(result.emailSent);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Não foi possível enviar o convite.");
+      setError(err instanceof ApiError && err.status === 409
+        ? "Cadastro já existente. Abra o usuário na lista para reenviar um convite pendente."
+        : "Não foi possível confirmar o cadastro. Confira a lista antes de tentar novamente.");
     } finally {
       setSubmitting(false);
     }
@@ -437,7 +451,7 @@ const InviteUserModal = ({
           )}
           {error && <p className="text-xs font-semibold text-red-600">{error}</p>}
           <p className="text-xs text-slate-400">
-            Um e-mail de convite será enviado com instruções para criar a senha de acesso.
+            Após o cadastro, o sistema tentará enviar as instruções para criar a senha.
           </p>
         </div>
         <div className="p-6 border-t border-slate-100 flex gap-3">
@@ -472,11 +486,21 @@ export default function Usuarios() {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const detailRequestId = useRef(0);
+  const [pending, setPending] = useState<PendingInvitation[]>([]);
+  const [resending, setResending] = useState(false);
+  const [notice, setNotice] = useState<{ ok: boolean; message: string } | null>(null);
+  const [listError, setListError] = useState(false);
+  const isDirector = user?.role === "platform_admin";
 
   const canManage = user?.role === "firm_owner" || user?.role === "platform_admin";
   const canManageHrPermissions = user?.role === "firm_owner";
 
   async function openUser(user: ManagedUser) {
+    if (resending) return;
+    if (isDirector) {
+      setSelected(user);
+      return;
+    }
     const requestId = ++detailRequestId.current;
     setDetailError(null);
     setDetailLoading(true);
@@ -495,35 +519,52 @@ export default function Usuarios() {
 
   const loadUsers = useCallback(async () => {
     try {
-      const userData = await usersApi.list();
-      setUsers(userData.map(adaptUser));
+      const [invitations, accounts] = await Promise.all([
+        usersApi.pendingInvitations(),
+        isDirector ? Promise.resolve(null) : usersApi.list(),
+      ]);
+      setPending(invitations);
+      setUsers((accounts ?? invitations).map(adaptUser));
+      setListError(false);
     } catch {
-      // mantém a lista atual em caso de falha ao atualizar após o convite
+      setPending([]);
+      setListError(true);
+    } finally {
+      setLoading(false);
     }
-  }, []);
+  }, [isDirector]);
 
   useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      setLoading(true);
-      try {
-        const [userData, compData] = await Promise.all([
-          usersApi.list(),
-          companiesApi.list(),
-        ]);
-        if (!cancelled) {
-          setUsers(userData.map(adaptUser));
-          setCompanies(compData);
-        }
-      } catch {
-        // keep empty
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
+    void loadUsers();
+    if (!isDirector) void companiesApi.list().then(setCompanies).catch(() => setCompanies([]));
+  }, [isDirector, loadUsers]);
+
+  function reportDelivery(emailSent: boolean, retry: boolean) {
+    const prefix = retry ? "Cadastro mantido. " : "Cadastro criado. ";
+    setNotice(emailSent === true
+      ? { ok: true, message: prefix + "O serviço de e-mail aceitou o convite para envio. Confirme o recebimento." }
+      : { ok: false, message: prefix + "Falha no envio do convite. Não crie outro cadastro. Abra o usuário e selecione “Reenviar convite”." });
+    void loadUsers();
+  }
+
+  async function resend(invitation: PendingInvitation) {
+    const office = invitation.firmName ? " (" + invitation.firmName + ")" : "";
+    if (resending || !window.confirm("Reenviar o convite de " + invitation.fullName + office + " para o e-mail cadastrado? O link anterior será invalidado.")) return;
+    setNotice(null);
+    setResending(true);
+    try {
+      const result = await usersApi.resendInvitation(invitation.invitationId);
+      reportDelivery(result.emailSent, true);
+    } catch (err) {
+      setNotice({ ok: false, message: err instanceof ApiError && err.status === 409
+        ? "Convite indisponível ou já substituído. Confira a situação do cadastro."
+        : "Não foi possível confirmar o reenvio. Confira o recebimento antes de tentar novamente." });
+      void loadUsers();
+    } finally {
+      setSelected(null);
+      setResending(false);
     }
-    load();
-    return () => { cancelled = true; };
-  }, []);
+  }
 
   const filtered = useMemo(() => {
     const q = query.toLowerCase();
@@ -549,11 +590,11 @@ export default function Usuarios() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
         <div>
           <h1 className="text-2xl font-bold text-slate-800 tracking-tight">Usuários</h1>
-          <p className="text-sm text-slate-500">Gestão de acessos do escritório e do portal do cliente</p>
+          <p className="text-sm text-slate-500">{isDirector ? "Convites pendentes de proprietários e contadores" : "Gestão de acessos do escritório e do portal do cliente"}</p>
         </div>
         {canManage && (
           <button
-            onClick={() => setShowInvite(true)}
+            onClick={() => { setNotice(null); setShowInvite(true); }}
             className="flex items-center gap-2 px-5 py-3 bg-blue-600 text-white rounded-xl font-bold text-sm hover:bg-blue-700 transition-colors shadow-lg shadow-blue-200"
           >
             <Plus size={18} /> Convidar Usuário
@@ -561,6 +602,12 @@ export default function Usuarios() {
         )}
       </div>
 
+      {notice && (
+        <div role={notice.ok ? "status" : "alert"} className={`mb-4 rounded-xl border p-4 text-sm font-semibold ${notice.ok ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-300 bg-amber-50 text-amber-950"}`}>
+          {notice.message}
+        </div>
+      )}
+      {listError && <p role="alert" className="mb-4 text-red-700">Não foi possível atualizar os convites. <button onClick={loadUsers} className="underline">Tentar novamente</button></p>}
       {!canManage && (
         <div className="mb-6 flex items-center gap-2.5 p-3.5 bg-amber-50 border border-amber-200 rounded-xl">
           <ShieldCheck size={16} className="text-amber-500 shrink-0" />
@@ -623,7 +670,7 @@ export default function Usuarios() {
           </button>
         ))}
 
-        {filtered.length === 0 && (
+        {!listError && filtered.length === 0 && (
           <div className="text-center py-16 text-slate-400">
             <Users size={32} className="mx-auto mb-3 opacity-40" />
             <p className="text-sm font-medium">Nenhum usuário encontrado</p>
@@ -633,9 +680,13 @@ export default function Usuarios() {
 
       {selected && (
         <UserDrawer
+          pending={selected.status === "invited" ? pending.find(item => item.id === selected.id) : undefined}
+          resending={resending}
+          onResend={resend}
           managedUser={selected}
           companies={companies}
           onClose={() => {
+            if (resending) return;
             detailRequestId.current += 1;
             setDetailLoading(false);
             setSelected(null);
@@ -650,7 +701,7 @@ export default function Usuarios() {
         <InviteUserModal
           onClose={() => setShowInvite(false)}
           isPlatformAdmin={user?.role === "platform_admin"}
-          onInvited={loadUsers}
+          onInvited={sent => { setQuery(""); setRoleFilter("Todos"); reportDelivery(sent, false); }}
         />
       )}
     </div>

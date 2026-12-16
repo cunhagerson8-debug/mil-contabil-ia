@@ -14,7 +14,14 @@ import {
 export const authRouter = Router();
 
 authRouter.post("/login", loginRateLimit, authController.login);
-authRouter.post("/register", authController.register);
+authRouter.post("/register", (req, res, next) => {
+  const enabled = process.env.ENABLE_PUBLIC_REGISTRATION;
+  if (enabled !== "true" && !(enabled === undefined && process.env.NODE_ENV === "test")) {
+    res.status(403).json({ error: "Cadastro somente por convite." });
+    return;
+  }
+  return authController.register(req, res, next);
+});
 authRouter.post("/forgot-password", passwordResetRequestRateLimit, authController.forgotPassword);
 authRouter.post("/reset-password", passwordResetCompletionRateLimit, authController.resetPassword);
 // POST (token no corpo) evita que o token apareÃ§a em query string/logs de acesso.

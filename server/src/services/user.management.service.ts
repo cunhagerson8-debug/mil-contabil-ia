@@ -1,10 +1,11 @@
+import type { PoolClient } from "pg";
 import { createHash, randomBytes } from "node:crypto";
 import { TenantContext, withPlatformContext, withTenantContext } from "../db/withTenantContext.js";
 import { userManagementRepository, UserFilters } from "../repositories/user.management.repository.js";
 import { aiContextRepository } from "../repositories/ai-context.repository.js";
 import { findFirmById } from "../repositories/firm.repository.js";
 import { toManagedUserDto } from "../mappers/user.mapper.js";
-import { ForbiddenError, NotFoundError, ValidationError } from "../utils/errors.js";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../utils/errors.js";
 import { env } from "../config/env.js";
 import { emailService } from "./email.service.js";
 import type { HrPermission } from "../types/hr-permissions.js";
@@ -13,6 +14,36 @@ import type { HrPermission } from "../types/hr-permissions.js";
 // escritório; company_manager/company_user exigem vínculo de empresa e serão
 // tratados em etapa separada.
 const PLATFORM_ADMIN_INVITE_ROLES = new Set(["firm_owner", "accountant"]);
+
+const OWNER_INVITE_ROLES = new Set(["accountant", "company_manager", "company_user"]);
+
+function withInvitationScope<T>(
+  ctx: TenantContext,
+  run: (client: PoolClient, firmId: string | null, roles: string[]) => Promise<T>,
+) {
+  if (ctx.role === "platform_admin" && !ctx.firmId) {
+    return withPlatformContext(async client => {
+      if (!await aiContextRepository.assertPlatformAdmin(client, ctx.userId)) {
+        throw new ForbiddenError("Acesso não autorizado.");
+      }
+      return run(client, null, [...PLATFORM_ADMIN_INVITE_ROLES]);
+    });
+  }
+  const firmId = ctx.firmId;
+  if (ctx.role !== "firm_owner" || !firmId) throw new ForbiddenError("Acesso não autorizado.");
+  return withTenantContext(ctx, client => run(client, firmId, [...OWNER_INVITE_ROLES]));
+}
+
+// A transação já terminou. Não repetir o envio em caso de resposta incerta.
+async function deliverInvitation(data: Parameters<typeof emailService.sendInvitationEmail>[0]) {
+  try {
+    await emailService.sendInvitationEmail(data);
+    return true;
+  } catch {
+    console.error("[invite] Não foi possível confirmar o envio do convite.");
+    return false;
+  }
+}
 
 export function createInvitationCredentials() {
   const token = randomBytes(32).toString("base64url");
@@ -106,18 +137,27 @@ export const userManagementService = {
 
   async invite(ctx: TenantContext, data: { email: string; fullName: string; role: string; firmId?: string }) {
     const { user, token, expiresAt } = await createInvitedUser(ctx, data);
-    // Envio fora da transação: o convite já está persistido; falha no e-mail não desfaz o usuário.
-    let emailSent = true;
-    try {
-      await emailService.sendInvitationEmail({ to: data.email, fullName: data.fullName, token, expiresAt });
-    } catch (err) {
-      emailSent = false;
-      console.error("[invite] Falha ao enviar e-mail de convite", {
-        userId: user.id,
-        reason: err instanceof Error ? err.message : "erro desconhecido",
-      });
-    }
+    const emailSent = await deliverInvitation({ to: user.email, fullName: user.fullName, token, expiresAt });
     return { user, emailSent };
+  },
+
+  async pendingInvitations(ctx: TenantContext) {
+    return withInvitationScope(ctx, (client, firmId, roles) =>
+      userManagementRepository.pendingInvitations(client, firmId, roles));
+  },
+
+  async resendInvitation(ctx: TenantContext, invitationId: string) {
+    const mail = await withInvitationScope(ctx, async (client, firmId, roles) => {
+      // Trava o convite ainda aberto. Uma repetição da mesma versão não pode gerar outro envio.
+      const [user] = await userManagementRepository.pendingInvitations(client, firmId, roles, invitationId);
+      if (!user) throw new ConflictError("Convite indisponível ou já substituído. Atualize a lista.");
+      const { token, tokenHash, expiresAt } = createInvitationCredentials();
+      await userManagementRepository.createInvitation(client, {
+        userId: user.id, tokenHash, expiresAt, createdBy: ctx.userId,
+      });
+      return { to: user.email, fullName: user.fullName, token, expiresAt };
+    });
+    return { emailSent: await deliverInvitation(mail) };
   },
 };
 
@@ -154,6 +194,9 @@ async function createInvitedUser(ctx: TenantContext, data: { email: string; full
       });
     }
 
+    if (ctx.role !== "firm_owner" || !ctx.firmId || !OWNER_INVITE_ROLES.has(data.role)) {
+      throw new ForbiddenError("Perfil de convite não autorizado.");
+    }
     // Usuário de escritório: firmId externo é ignorado — sempre o próprio ctx.firmId sob RLS.
     return withTenantContext(ctx, async (client) => {
       const invitation = createInvitationCredentials();

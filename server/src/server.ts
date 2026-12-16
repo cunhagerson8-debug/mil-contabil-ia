@@ -19,13 +19,25 @@ const server = app.listen({ port: env.port, host: env.host }, () => {
   console.log(`[MIL Contábil IA API] ouvindo em ${env.host ? `${env.host}:` : ""}${env.port} (${env.nodeEnv})`);
 });
 
-async function shutdown(signal: string) {
+let shuttingDown = false;
+function shutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
   for (const timer of jobTimers) clearInterval(timer);
   // eslint-disable-next-line no-console
   console.log(`[server] recebido ${signal}, encerrando graciosamente...`);
-  server.close(async () => {
-    await closePool();
-    process.exit(0);
+  // Let Node drain pending handles after closing HTTP and both database pools.
+  server.close(async (error) => {
+    if (error) {
+      console.error("[server] HTTP close failed", error.message);
+      process.exitCode = 1;
+    }
+    try {
+      await closePool();
+    } catch {
+      console.error("[server] Database pool close failed");
+      process.exitCode = 1;
+    }
   });
 }
 

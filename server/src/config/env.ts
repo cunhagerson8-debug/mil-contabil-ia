@@ -52,6 +52,7 @@ export const env = {
   jwtExpiresIn: process.env.JWT_EXPIRES_IN ?? "8h",
   bcryptSaltRounds: Number(process.env.BCRYPT_SALT_ROUNDS ?? 12),
   inviteTokenTtlHours,
+  inviteAppUrl: process.env.INVITE_APP_URL?.trim() || undefined,
 
   port: nodeEnv === "test" ? 4000 : Number(process.env.PORT ?? 4000),
   host: nodeEnv === "test" ? "127.0.0.1" : undefined,

@@ -1042,6 +1042,29 @@ function PublicFlow({
     );
   }
 
+  if (screen === "register" && import.meta.env.VITE_ENABLE_PUBLIC_REGISTRATION !== "true") {
+    return (
+      <main className="min-h-screen bg-slate-950 px-6 py-24 text-white">
+        <section className="mx-auto max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-8">
+          <h1 className="text-2xl font-bold">Acesso por convite</h1>
+          <p className="my-5 text-slate-200">
+            Para ativar sua conta, abra o convite enviado por e-mail. Se você faz parte de um
+            escritório, peça o convite ao responsável. Para cadastrar um novo escritório,
+            fale com a equipe da MIL Contábil IA.
+          </p>
+          <div className="flex flex-wrap gap-5">
+            <a className="font-semibold text-amber-300" href="/#contato"
+              onClick={() => {
+                setScreen("home");
+                requestAnimationFrame(() => document.getElementById("contato")?.scrollIntoView());
+              }}>Falar com a equipe</a>
+            <button type="button" onClick={() => setScreen("login")}>Entrar</button>
+          </div>
+        </section>
+      </main>
+    );
+  }
+
   return screen === "login"
     ? <LoginPage notice={notice} onBackToHome={() => setScreen("home")} onForgotPassword={() => setScreen("forgot")} onRegister={() => setScreen("register")} />
     : screen === "forgot"

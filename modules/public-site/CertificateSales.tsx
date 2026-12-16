@@ -1,4 +1,5 @@
-import { BadgeCheck, FileCheck2, Headset, RefreshCw } from "lucide-react";
+import './certificate-sales.css';
+import { ArrowRight, MessageCircle, FileCheck2, Headset, RefreshCw } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
 import { leadSiteOrigin } from "../../services/publicCommercialLeadApi";
 import type { MilaCertificateProduct } from "../../services/publicMilaApi";
@@ -132,13 +133,22 @@ export default function CertificateSales({ onContact, onContract, milaLoading, c
   }
 
   return (
-    <section id="certificados" aria-labelledby="certificate-title" className="scroll-mt-24 bg-[#071426] px-6 py-16 sm:py-24">
-      <div className="mx-auto max-w-5xl space-y-10">
-        <header className="max-w-3xl space-y-4">
-          <BadgeCheck aria-hidden="true" className="h-10 w-10 text-amber-300" />
-          <h1 id="certificate-title" className="text-3xl font-black sm:text-5xl">MIL Certificados Digitais</h1>
-          <p className="text-lg text-slate-300">Solicite seu e-CPF ou e-CNPJ. A equipe orienta a escolha, confirma a documentação e acompanha a emissão ou a renovação.</p>
-        </header>
+    <section id="certificados" aria-labelledby="certificate-title" className="scroll-mt-24 bg-[#071426]">
+      <header className="mil-cert-hero">
+        <div className="mil-cert-copy">
+          <img src="/images/logo-mil-certificado-digital.png" alt="MIL Certificado Digital" width="1536" height="1024" />
+          <h1 id="certificate-title">Sua identidade digital <span>com segurança e confiança.</span></h1>
+          <p>Solicite ou renove seu <strong>e-CPF</strong> ou <strong>e-CNPJ</strong> com orientação da nossa equipe em cada etapa.</p>
+          <div className="mil-cert-actions">
+            <a href="#catalogo-certificados">Comprar certificado <ArrowRight aria-hidden="true" size={19} /></a>
+            {whatsappUrl && <a href={whatsappUrl} target="_blank" rel="noopener noreferrer">
+              <MessageCircle aria-hidden="true" size={19} /> Falar no WhatsApp
+            </a>}
+          </div>
+        </div>
+      </header>
+      <div id="catalogo-certificados" className="mx-auto max-w-5xl scroll-mt-24 space-y-10 px-6 py-12 sm:py-16">
+        <h2 className="text-3xl font-bold">Escolha seu certificado digital</h2>
         <fieldset>
           <legend className="mb-4 text-slate-300">Selecione um certificado</legend>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -208,6 +218,7 @@ export default function CertificateSales({ onContact, onContract, milaLoading, c
             </a>
           </div>
         </section>
+        <img src="/images/logo-mil-gestao-tecnologia.png" alt="MIL Gestão &amp; Tecnologia" loading="lazy" className="mx-auto w-48" />
       </div>
     </section>
   );

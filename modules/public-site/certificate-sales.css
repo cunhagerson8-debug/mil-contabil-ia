@@ -1,0 +1,76 @@
+.mil-cert-hero {
+  min-height: calc(100svh - 154px);
+  display: flex;
+  align-items: center;
+  padding: 3rem max(6vw, (100vw - 84rem) / 2);
+  background:
+    linear-gradient(90deg, #00132be6, #00132b99 40%, transparent 65%),
+    url('/images/cidade-certificados.png') 65% 42% / cover;
+}
+.mil-cert-copy { width: min(49vw, 39rem); }
+.mil-cert-copy img {
+  width: clamp(12rem, 19vw, 18rem);
+  height: auto;
+  mix-blend-mode: screen;
+  mask-image: radial-gradient(ellipse 68% 53% at 50% 42%, black 63%, transparent 96%);
+}
+.mil-cert-copy h1 {
+  font-size: clamp(2.5rem, 4vw, 4rem);
+  font-weight: 800;
+  letter-spacing: -.045em;
+  line-height: 1.06;
+  text-wrap: balance;
+}
+.mil-cert-copy h1 span { color: #ffda86; display: block; }
+.mil-cert-copy p {
+  max-width: 29rem;
+  margin: 1.4rem 0 1.8rem;
+  color: #e0edff;
+  font-size: clamp(1rem, 1.35vw, 1.2rem);
+  line-height: 1.55;
+}
+.mil-cert-actions { display: flex; flex-wrap: wrap; gap: .75rem; }
+.mil-cert-actions a {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: .6rem;
+  padding: .9rem 1.2rem;
+  font-weight: 700;
+  border-radius: .75rem;
+  background: #04182bda;
+  border: 1px solid #88caff;
+}
+.mil-cert-actions a:first-child {
+  background: linear-gradient(115deg,#ffe9a6,#f8bb4d);
+  color: #06172e;
+  border-color: #ffdc82;
+}
+.mil-cert-actions a:is(:hover,:focus-visible) { box-shadow: 0 0 20px #49adff85; }
+@media (max-width: 800px), (max-aspect-ratio: 1/1) {
+  .mil-cert-hero {
+    min-height: calc(100svh - 146px);
+    padding: clamp(10rem, 29svh, 24rem) 5vw 1rem;
+    align-items: flex-end;
+    justify-content: center;
+    text-align: center;
+    background:
+      linear-gradient(transparent 20%, #03162dda 44%, #071426 79%),
+      url('/images/cidade-certificados.png') 92% top / auto 60% no-repeat,
+      #071426;
+  }
+  .mil-cert-copy { width: min(100%, 32rem); }
+  .mil-cert-copy img { width: 9rem; margin: auto; }
+  .mil-cert-copy h1 { font-size: clamp(1.8rem, 7.6vw, 2.6rem); }
+  .mil-cert-copy p { margin: 1rem auto; }
+  .mil-cert-actions { justify-content: center; }
+  .mil-cert-actions a { flex: 1 0 13rem; padding: .75rem; }
+}
+@media (max-width: 480px) and (max-height: 760px) {
+  .mil-cert-hero { padding-block: 24svh .5rem; background-size: auto, auto 52%, auto; }
+  .mil-cert-copy img { width: 7.5rem; }
+  .mil-cert-copy h1 { font-size: 1.5rem; }
+  .mil-cert-copy p { font-size: .875rem; line-height: 1.35; margin: .6rem auto; }
+  .mil-cert-actions { gap: .5rem; }
+  .mil-cert-actions a { padding: .6rem; font-size: .9rem; }
+}
